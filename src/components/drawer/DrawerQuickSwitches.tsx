@@ -173,7 +173,7 @@ export const DrawerQuickSwitches: React.FC<DrawerQuickSwitchesProps> = ({
               console.error('Failed to turn off screen:', e);
             }
           }}
-          title="黑屏并把背光降到 0，系统不待机、程序继续运行；鼠标不会唤醒，按任意键恢复"
+          title="物理关闭屏幕背光（约 5 秒无操作后断电），后台程序继续满血不休眠；动键鼠恢复"
         >
           <Moon size={16} />
           <span className="m-quick-btn-label">关闭屏幕</span>

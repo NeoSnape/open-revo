@@ -27,7 +27,12 @@ pub use watcher::start_hardware_state_watcher;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 static KEEP_AWAKE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static SCREEN_OFF_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// 0 = Off, 1 = SystemOnly (true DPMS screen-off via VIDEOIDLE), 2 = KeepDisplay (fallback black overlay)
+static SCREEN_OFF_LOCK_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub const SCREEN_OFF_LOCK_NONE: u8 = 0;
+pub const SCREEN_OFF_LOCK_SYSTEM_ONLY: u8 = 1;
+pub const SCREEN_OFF_LOCK_KEEP_DISPLAY: u8 = 2;
 
 pub fn set_keep_awake(enable: bool) {
     KEEP_AWAKE_ACTIVE.store(enable, std::sync::atomic::Ordering::Relaxed);
@@ -38,17 +43,22 @@ pub fn is_keep_awake() -> bool {
 }
 
 pub fn is_screen_off() -> bool {
-    SCREEN_OFF_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+    SCREEN_OFF_LOCK_MODE.load(std::sync::atomic::Ordering::Relaxed) != SCREEN_OFF_LOCK_NONE
 }
 
-pub fn set_screen_off(active: bool) {
-    SCREEN_OFF_ACTIVE.store(active, std::sync::atomic::Ordering::Relaxed);
+pub fn screen_off_lock_mode() -> u8 {
+    SCREEN_OFF_LOCK_MODE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// "Screen off" that keeps the system running: black overlay + backlight 0 (see screen_blank.rs).
-/// A real display power-off would put this Modern Standby machine to sleep.
+pub fn set_screen_off_mode(mode: u8) {
+    SCREEN_OFF_LOCK_MODE.store(mode, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// True hardware screen-off that keeps Modern Standby machines active without sleeping
+/// (temporary short VIDEOIDLE timeout + ES_SYSTEM_REQUIRED only; falls back to black overlay
+/// if another process holds ES_DISPLAY_REQUIRED — see screen_blank.rs).
 pub fn turn_off_screen() -> Result<(), String> {
-    crate::log_info!("SCREEN", "Turn off screen requested (black overlay + backlight 0, no standby)");
+    crate::log_info!("SCREEN", "Turn off screen requested (true display off via VIDEOIDLE, no sleep)");
     crate::system::screen_blank::blank()
 }
 

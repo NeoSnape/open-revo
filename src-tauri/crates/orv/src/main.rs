@@ -17,7 +17,7 @@ const HELP: &str = "orv - OpenRevo 命令行
   orv gpu [hybrid|dgpu|igpu --yes [--reboot]]   显卡模式（需重启）
   orv hz <刷新率>                   如 orv hz 60 / orv hz 300
   orv awake on|off                  防休眠
-  orv screen off|on                 黑屏不待机（系统继续运行；按任意键恢复，鼠标不会唤醒）
+  orv screen off|on                 真关屏不休眠（约 5 秒断背光，后台满血运行；动键鼠恢复）
   orv osd on|off                    游戏内 RTSS OSD
   orv light on|off|<亮度>           键盘灯
   orv lock win|fn on|off            Win 键锁 / Fn 锁
@@ -407,7 +407,7 @@ fn main() {
             match p(1).map(|s| s.as_str()) {
                 Some("off") => {
                     call("screen_off", json!({}));
-                    println!("屏幕已关闭，系统继续运行（按任意键恢复，鼠标不会唤醒）");
+                    println!("已触发关闭屏幕（约 5 秒无操作后物理断背光，后台满血不休眠；动键鼠恢复）");
                 }
                 Some("on") => {
                     call("screen_on", json!({}));

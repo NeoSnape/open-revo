@@ -332,7 +332,7 @@ export const HardwareQuickSwitches: React.FC<HardwareQuickSwitchesProps> = ({
               console.error('Failed to turn off screen:', e);
             }
           }}
-          title="关闭屏幕：黑屏并把背光降到 0，系统不待机、下载/渲染继续；鼠标不会唤醒，按任意键恢复"
+          title="关闭屏幕：约 5 秒无操作后物理关闭背光，系统不休眠、后台继续满血运行；动键鼠恢复"
           className="oem-switch-card cursor-pointer"
         >
           <div className="oem-bracket-tl" />
