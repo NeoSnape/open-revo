@@ -242,6 +242,7 @@ export const FullDashboard: React.FC<FullDashboardProps> = ({
   };
 
   const currentModeInfo = POWER_MODES.find((m) => m.id === status.power_mode) || POWER_MODES[1];
+  const logoGlowColor = status.eco_standby ? 'var(--accent-cool)' : currentModeInfo.color;
 
   return (
 
@@ -273,7 +274,7 @@ export const FullDashboard: React.FC<FullDashboardProps> = ({
                 height: '22px',
                 borderRadius: '4px',
                 objectFit: 'contain',
-                filter: `drop-shadow(0 0 8px ${currentModeInfo.color})`,
+                filter: `drop-shadow(0 0 8px ${logoGlowColor})`,
               }}
             />
             <span style={{ fontSize: '15px', fontWeight: 800, letterSpacing: '0.08em' }} data-tauri-drag-region>OPENREVO</span>

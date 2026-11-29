@@ -206,8 +206,8 @@ export const CustomTuningPanel: React.FC<CustomTuningPanelProps> = ({
         };
         initialProfileRef.current = JSON.stringify(safeProfile);
         setProfile(safeProfile);
-        // Silently restore hardware contract baseline to clear any locked DB or corrupt EC state ONLY if currently in Custom Mode
-        if (status.power_mode === 4) {
+        // Silently restore hardware contract baseline to clear any locked DB or corrupt EC state ONLY if currently in Custom Mode (and not Eco Standby)
+        if (status.power_mode === 4 && !status.eco_standby) {
           invoke('heal_gpu_power_contract', {
             superPerfEnable: safeProfile.gpu_super_perf,
             targetDbWatts: safeProfile.gpu_db_watts,
@@ -306,6 +306,7 @@ export const CustomTuningPanel: React.FC<CustomTuningPanelProps> = ({
     gpuCoreOffset: number;
     gpuMemOffset: number;
   }>) => {
+    if (status.power_mode !== 4 || status.eco_standby) return;
     if (liveTweakDebounceRef.current) {
       clearTimeout(liveTweakDebounceRef.current);
     }
@@ -638,7 +639,7 @@ export const CustomTuningPanel: React.FC<CustomTuningPanelProps> = ({
   const handleFanRampSpeedChange = (rawVal: number) => {
     const val = Math.max(100, Math.min(12700, Math.round(rawVal / 100) * 100));
     setProfile((p) => ({ ...p, fan_ramp_speed_ms: val }));
-    if (status.power_mode === 4 && profile.fan_ramp_rate) {
+    if (status.power_mode === 4 && !status.eco_standby && profile.fan_ramp_rate) {
       if (rampDebounceRef.current) clearTimeout(rampDebounceRef.current);
       rampDebounceRef.current = setTimeout(() => {
         invoke('toggle_fan_ramp_rate', { enable: true, speedMs: val }).catch(console.warn);
@@ -647,7 +648,7 @@ export const CustomTuningPanel: React.FC<CustomTuningPanelProps> = ({
   };
 
   const triggerLiveFanApply = (cpuCurve: FanCurvePoint[], gpuCurve: FanCurvePoint[]) => {
-    if (status.power_mode !== 4) return;
+    if (status.power_mode !== 4 || status.eco_standby) return;
     if (liveFanDebounceRef.current) {
       clearTimeout(liveFanDebounceRef.current);
     }
@@ -696,7 +697,7 @@ export const CustomTuningPanel: React.FC<CustomTuningPanelProps> = ({
 
   const handleToggleFanRampRate = async (nextVal: boolean) => {
     setProfile((p) => ({ ...p, fan_ramp_rate: nextVal }));
-    if (status.power_mode === 4) {
+    if (status.power_mode === 4 && !status.eco_standby) {
       try {
         await invoke('toggle_fan_ramp_rate', {
           enable: nextVal,
@@ -710,7 +711,7 @@ export const CustomTuningPanel: React.FC<CustomTuningPanelProps> = ({
 
   const handleToggleFanIsolated = async (nextVal: boolean) => {
     setProfile((p) => ({ ...p, fan_isolated_output: nextVal, fan_curve_enabled: nextVal }));
-    if (status.power_mode === 4) {
+    if (status.power_mode === 4 && !status.eco_standby) {
       try {
         await invoke('toggle_fan_isolated_output', {
           enable: nextVal,

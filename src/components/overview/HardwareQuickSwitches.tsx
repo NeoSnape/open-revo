@@ -336,8 +336,8 @@ export const HardwareQuickSwitches: React.FC<HardwareQuickSwitchesProps> = ({
           onClick={() => handleToggleSwitch('eco_standby')}
           title={
             switches.eco_standby
-              ? '节能待机已开启：Windows 最佳能效 + CPU 45W 办公功耗 + 15% 低速静音风扇（点击关闭恢复原模式）'
-              : '节能待机：切 Windows 最佳能效 + CPU 45W 办公功耗 + 15% 低速静音风扇，适合插电后台常驻'
+              ? '节能待机已开启：Windows 最佳能效 + 45W/65W 办公级功耗 + 15% 低速静音风扇（点击关闭恢复原模式）'
+              : '节能待机：切 Windows 最佳能效 + 45W/65W 办公级功耗 + 15% 低速静音风扇，适合插电后台常驻'
           }
           className={`oem-switch-card cursor-pointer ${switches.eco_standby ? 'active' : ''} ${togglingSwitches.eco_standby ? 'opacity-60 cursor-wait' : ''}`}
         >

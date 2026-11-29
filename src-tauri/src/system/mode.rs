@@ -188,8 +188,8 @@ pub fn select(mode: u8, origin: Origin) -> Result<(), String> {
     let is_dc = crate::commands::power_cmd::is_dc_round_plugged_in();
     if origin.is_user() && blocked_on_battery(mode) {
         crate::log_warn!("MODE", "{} blocked for {:?}: not on the barrel-jack charger", mode_label(mode), origin);
-        // The tray ticks its item before asking; put the tick back.
-        crate::update_tray_power_mode(effective());
+        // The tray ticks its item before asking; put the tick back on the user's selected mode.
+        crate::update_tray_power_mode(selected());
         if let Some(app) = handles().0 {
             let _ = app.emit("power-mode-rejected", BATTERY_BLOCK_MESSAGE);
         }
@@ -227,10 +227,13 @@ pub fn select(mode: u8, origin: Origin) -> Result<(), String> {
         (c.app.clone(), c.ec.clone(), had_eco)
     };
 
-    // Restore Windows overlay / tray / frontend Eco state BEFORE applying the user's newly chosen mode.
-    if had_eco {
-        crate::system::eco_standby::on_preempted();
-    }
+    // Restore Windows overlay BEFORE applying the user's newly chosen mode, but defer emitting
+    // `eco-standby-state-changed(false)` until after `announce` so the UI transitions cleanly.
+    let preempted_eco = if had_eco {
+        crate::system::eco_standby::on_preempted()
+    } else {
+        false
+    };
 
     crate::system::config::modify_config(|c| {
         c.power_mode = mode;
@@ -247,6 +250,9 @@ pub fn select(mode: u8, origin: Origin) -> Result<(), String> {
         ec.lock().set_power_mode(mode);
     }
     announce(&app, mode, !matches!(origin, Origin::Startup | Origin::Profile));
+    if preempted_eco {
+        crate::system::eco_standby::announce_state(false);
+    }
     Ok(())
 }
 

@@ -266,8 +266,15 @@ function hardwareState(): HardwareState {
       ? Math.round(drift('gpuCoreBoost', 1747, 25, 1600, 1747))
       : Math.round(drift('gpuCoreIdle', 210, 6, 210, 260));
 
+  const ecoUsesCustom = state.ecoStandby
+    && MODEL_CAPABILITIES.form_factor !== 'thin_light'
+    && (state.dcOnline || !!cfg.unlock_battery_power_limit);
+
   return {
-    power_mode: state.powerMode,
+    power_mode: state.ecoStandby ? (ecoUsesCustom ? 4 : 1) : state.powerMode,
+    selected_power_mode: state.powerMode,
+    eco_standby: state.ecoStandby,
+    eco_target: ecoUsesCustom ? { pl1_w: 45, tgp_w: 65 } : null,
     fan_boost: state.fanBoost,
     battery_limit: state.batteryLimit,
     cpu_temp: Math.round(drift('cpuTemp', 48, 1.4, 43, 57)),
@@ -541,8 +548,14 @@ const handlers: Record<string, Handler> = {
 
   set_power_mode: (a) => {
     const mode = Math.min(4, Math.max(1, Math.round(argNum(a, state.powerMode, 'mode'))));
+    const wasEco = state.ecoStandby;
+    state.ecoStandby = false;
     state.powerMode = mode as 1 | 2 | 3 | 4;
     cfg.power_mode = mode;
+    dispatch('physical-mode-switched', mode);
+    if (wasEco) {
+      dispatch('eco-standby-state-changed', false);
+    }
     return null;
   },
   set_fan_boost: (a) => {

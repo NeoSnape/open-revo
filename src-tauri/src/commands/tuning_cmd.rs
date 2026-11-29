@@ -271,6 +271,10 @@ pub fn apply_fan_curve_live(
     cpu_curve: Vec<crate::system::config::FanCurvePoint>,
     gpu_curve: Vec<crate::system::config::FanCurvePoint>,
 ) -> Result<(), String> {
+    if crate::system::eco_standby::is_active() {
+        crate::log_info!("EC_TUNING", "apply_fan_curve_live skipped: Eco Standby is active");
+        return Ok(());
+    }
     let cfg = crate::system::config::load_config();
     if (cfg.custom_profile.fan_isolated_output || cfg.custom_profile.fan_curve_enabled) && ec_state.lock().is_fan_boost() {
         crate::log_info!("POWER_MODE", "apply_fan_curve_live: Custom fan isolated output is enabled and Fan Boost is ON. Immediately terminating Fan Boost to yield control to live curve!");
@@ -300,6 +304,11 @@ pub fn toggle_fan_isolated_output(
         c.clone()
     });
 
+    if crate::system::eco_standby::is_active() {
+        crate::log_info!("EC_TUNING", "toggle_fan_isolated_output saved (enable={}) without EC write: Eco Standby is active", enable);
+        return Ok(true);
+    }
+
     if enable && ec_state.lock().is_fan_boost() {
         crate::log_info!("EC_TUNING", "toggle_fan_isolated_output: Enabling fan isolated output while Fan Boost is ON. Terminating Fan Boost to yield to custom curve!");
         let _ = set_fan_boost(app, false, ec_state);
@@ -326,13 +335,17 @@ pub fn toggle_fan_isolated_output(
 pub fn toggle_fan_ramp_rate(enable: bool, speed_ms: Option<u16>) -> Result<bool, String> {
     let mut cfg = crate::system::config::load_config();
     let ms = speed_ms.unwrap_or(cfg.custom_profile.fan_ramp_speed_ms).clamp(100, 12700);
-    let ok = crate::driver::wmi_ec::set_fan_ramp_rate(enable, ms);
     cfg.custom_profile.fan_ramp_rate = enable;
     cfg.custom_profile.fan_ramp_speed_ms = ms;
     crate::system::config::modify_config(|c| {
         c.custom_profile.fan_ramp_rate = cfg.custom_profile.fan_ramp_rate.clone();
         c.custom_profile.fan_ramp_speed_ms = cfg.custom_profile.fan_ramp_speed_ms.clone();
     });
+    if crate::system::eco_standby::is_active() {
+        crate::log_info!("EC_TUNING", "toggle_fan_ramp_rate saved (enable={}, speed={}ms) without EC write: Eco Standby is active", enable, ms);
+        return Ok(true);
+    }
+    let ok = crate::driver::wmi_ec::set_fan_ramp_rate(enable, ms);
     crate::log_info!("EC_TUNING", "toggle_fan_ramp_rate: enable={}, speed={}ms -> ok={}", enable, ms, ok);
     Ok(ok)
 }
@@ -463,20 +476,21 @@ pub fn reset_profile_preset(id: String) -> Result<crate::system::config::CustomP
         target
     };
 
-    // Heal GPU hardware contract baseline immediately upon reset
-    crate::driver::wmi_ec::heal_gpu_power_contract(
-        target.profile.gpu_super_perf,
-        Some(target.profile.gpu_db_watts),
-    );
+    // Heal GPU/CPU hardware contract baseline immediately upon reset (skipped during Eco Standby)
+    if !crate::system::eco_standby::is_active() {
+        crate::driver::wmi_ec::heal_gpu_power_contract(
+            target.profile.gpu_super_perf,
+            Some(target.profile.gpu_db_watts),
+        );
 
-    // Heal CPU hardware contract baseline immediately upon reset (clear 105C/0x00 wall & break 55W Limp Mode)
-    crate::driver::wmi_ec::heal_cpu_power_contract(
-        target.profile.cpu_pl1_watts as u16,
-        target.profile.cpu_pl2_watts as u16,
-        target.profile.cpu_pl4_watts as u16,
-        target.profile.cpu_temp_target_enabled,
-        target.profile.cpu_temp_target,
-    );
+        crate::driver::wmi_ec::heal_cpu_power_contract(
+            target.profile.cpu_pl1_watts as u16,
+            target.profile.cpu_pl2_watts as u16,
+            target.profile.cpu_pl4_watts as u16,
+            target.profile.cpu_temp_target_enabled,
+            target.profile.cpu_temp_target,
+        );
+    }
 
     let mut cfg = crate::system::config::load_config();
     if cfg.active_profile_id == id {
@@ -511,6 +525,10 @@ pub fn heal_gpu_power_contract(
     super_perf_enable: Option<bool>,
     target_db_watts: Option<u8>,
 ) -> Result<bool, String> {
+    if crate::system::eco_standby::is_active() {
+        crate::log_info!("EC_TUNING", "heal_gpu_power_contract skipped: Eco Standby is active");
+        return Ok(true);
+    }
     let cfg = crate::system::config::load_config();
     let super_perf = super_perf_enable.unwrap_or(cfg.custom_profile.gpu_super_perf);
     let db_watts = target_db_watts.or(Some(cfg.custom_profile.gpu_db_watts));
@@ -526,6 +544,10 @@ pub fn heal_cpu_power_contract(
     temp_target_enabled: Option<bool>,
     temp_target: Option<u8>,
 ) -> Result<bool, String> {
+    if crate::system::eco_standby::is_active() {
+        crate::log_info!("EC_TUNING", "heal_cpu_power_contract skipped: Eco Standby is active");
+        return Ok(true);
+    }
     let cfg = crate::system::config::load_config();
     let p1 = pl1.unwrap_or(cfg.custom_profile.cpu_pl1_watts as u16);
     let p2 = pl2.unwrap_or(cfg.custom_profile.cpu_pl2_watts as u16);
@@ -714,6 +736,10 @@ pub fn apply_live_custom_tweak(
     #[allow(non_snake_case, unused_variables)]
     fanSpeedCap: Option<u16>,
 ) -> Result<(), String> {
+    if crate::system::eco_standby::is_active() {
+        crate::log_info!("EC_TUNING", "apply_live_custom_tweak skipped: Eco Standby is active");
+        return Ok(());
+    }
     use crate::driver::wmi_ec;
     let cfg = crate::system::config::load_config();
     if !is_dc_round_plugged_in() && !cfg.unlock_battery_power_limit {

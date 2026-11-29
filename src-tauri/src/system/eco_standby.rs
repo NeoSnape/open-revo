@@ -16,7 +16,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use tauri::Emitter;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EcoTarget {
+    pub pl1_w: u16,
+    pub tgp_w: u16,
+}
 
 use crate::system::config::{CustomProfileConfig, FanCurvePoint};
 use crate::system::mode::{Override, OverrideTarget};
@@ -93,6 +100,35 @@ pub fn is_active() -> bool {
     ACTIVE.load(Ordering::SeqCst)
 }
 
+/// Hardware power target enforced by Eco Standby when running on AC (`EcoCustom`).
+/// Returns `None` when inactive or running native Office mode on battery (`Preset(1)`).
+pub fn display_target() -> Option<EcoTarget> {
+    if !is_active() {
+        return None;
+    }
+    match crate::system::mode::active_override() {
+        Some((Override::EcoStandby, OverrideTarget::EcoCustom)) => {
+            let p = eco_profile();
+            let env = crate::machine::GPU;
+            let base = if p.gpu_ctgp_enabled && p.gpu_ctgp_watts > 0 {
+                p.gpu_ctgp_watts.clamp(env.floor_w, env.base_max_w)
+            } else {
+                env.base_max_w
+            };
+            let db = if p.gpu_db_enabled || p.gpu_super_perf {
+                p.gpu_db_watts.min(env.max_db_w)
+            } else {
+                0
+            };
+            Some(EcoTarget {
+                pl1_w: p.cpu_pl1_watts,
+                tgp_w: u16::from(base) + u16::from(db),
+            })
+        }
+        _ => None,
+    }
+}
+
 fn marker_path() -> PathBuf {
     PathBuf::from(std::env::var("APPDATA").unwrap_or_default())
         .join(r"OpenRevo\eco_standby.marker")
@@ -158,7 +194,7 @@ fn target_for_power(is_dc_round: bool) -> OverrideTarget {
     }
 }
 
-fn announce_state(enabled: bool) {
+pub(crate) fn announce_state(enabled: bool) {
     crate::system::tray::update_tray_eco_standby(enabled);
     if let Some(app) = crate::system::mode::app_handle() {
         let _ = app.emit("eco-standby-state-changed", enabled);
@@ -310,11 +346,13 @@ fn disable_eco(reason: &str) {
 
 /// Called by `mode::select` when the user explicitly selects a mode while Eco Standby is active.
 /// Restores Windows overlay and clears active state BEFORE `mode::select` applies the new mode.
-pub fn on_preempted() {
+/// Returns `true` if Eco Standby was active; the caller emits `announce_state(false)` AFTER
+/// announcing the new power mode so the frontend never flashes the stale mode during preemption.
+pub fn on_preempted() -> bool {
     let was_active = {
         let mut st = STATE.lock();
         if !st.active {
-            return;
+            return false;
         }
         st.active = false;
         ACTIVE.store(false, Ordering::SeqCst);
@@ -322,9 +360,9 @@ pub fn on_preempted() {
         true
     };
     if was_active {
-        announce_state(false);
         crate::log_info!("ECO", "Eco Standby preempted by manual mode selection");
     }
+    was_active
 }
 
 /// Called by the power watcher when AC/DC power state transitions.

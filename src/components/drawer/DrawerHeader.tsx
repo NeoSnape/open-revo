@@ -41,7 +41,7 @@ export const DrawerHeader: React.FC<DrawerHeaderProps> = ({
               height: '19px',
               borderRadius: '3px',
               objectFit: 'contain',
-              filter: `drop-shadow(0 0 6px ${status.power_mode === 3 ? '#f43f5e' : status.power_mode === 1 ? '#10b981' : '#38bdf8'})`,
+              filter: `drop-shadow(0 0 6px ${status.eco_standby ? 'var(--accent-cool)' : status.power_mode === 3 ? '#f43f5e' : status.power_mode === 1 ? '#10b981' : '#38bdf8'})`,
             }}
           />
           <span data-tauri-drag-region style={{ fontWeight: 800, fontSize: '13px', letterSpacing: '0.06em' }}>OPENREVO</span>

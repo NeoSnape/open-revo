@@ -5,6 +5,7 @@ import { Shield, Zap, Flame, Sliders, Settings2 } from 'lucide-react';
 
 interface ModeSelectorProps {
   currentMode: PowerMode | number;
+  suspendedMode?: PowerMode | number;
   onSelectMode: (mode: PowerMode) => void;
   disabled?: boolean;
   isDcOnline?: boolean;
@@ -16,6 +17,7 @@ interface ModeSelectorProps {
 
 export const ModeSelector: React.FC<ModeSelectorProps> = ({
   currentMode,
+  suspendedMode,
   onSelectMode,
   disabled = false,
   isDcOnline = true,
@@ -64,6 +66,8 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({
     <div style={{ display: 'grid', gridTemplateColumns: `repeat(${availableModes.length}, 1fr)`, gap: '8px' }}>
       {availableModes.map((mode) => {
         const isActive = currentMode === mode.id;
+        const isSuspended = !isActive && suspendedMode === mode.id;
+        const isOverridden = suspendedMode !== undefined;
         const isCustom = mode.id === 4;
         const isRestricted = !isLight && (mode.id === 3 || mode.id === 4) && isDcOnline === false && !unlockBatteryLimit;
 
@@ -79,10 +83,14 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({
                 onSelectMode(mode.id);
               }
             }}
-            className={`mode-btn ${getActiveClass(mode.id)}`}
+            className={`mode-btn ${getActiveClass(mode.id)} ${isSuspended ? 'suspended' : ''}`}
             title={
               isRestricted
                 ? '电池供电或受限供电下不可用，需接入原装电源适配器'
+                : isOverridden
+                ? isSuspended
+                  ? `节能待机中（原选：${mode.name}），点击恢复${mode.name}`
+                  : `点击退出节能待机并切换到${mode.name}`
                 : isCustom
                 ? (isLight ? '点击直接打开自定义风扇曲线调校' : (isActive ? '已激活自定义模式，点击可直接打开硬件参数调校' : `${mode.nameEn} - ${mode.desc}`))
                 : `${mode.nameEn} - ${mode.desc}`
@@ -134,6 +142,8 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({
             <div className="mode-sub">
               {isRestricted
                 ? '需圆口DC'
+                : isSuspended
+                ? '已暂挂 · 点击恢复'
                 : `${isActive ? '● ' : ''}${mode.id === 4 ? '自定义调校' : `${mode.pl1}W · GPU ${mode.tgp}W`}`}
             </div>
           </button>

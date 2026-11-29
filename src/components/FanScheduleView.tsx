@@ -137,11 +137,11 @@ export const FanScheduleView: React.FC<FanScheduleViewProps> = ({ status }) => {
     checkApplied();
     const t = setTimeout(checkApplied, 1500);
     return () => clearTimeout(t);
-  }, [checkApplied, status.power_mode, status.fan_boost, info?.policy]);
+  }, [checkApplied, status.power_mode, status.eco_standby, status.fan_boost, info?.policy]);
 
   const ecTable = apply?.ec ?? null;
 
-  const activeMode = status.power_mode;
+  const activeMode = status.eco_standby ? 0 : status.power_mode;
 
   return (
     <div className="fan-view">

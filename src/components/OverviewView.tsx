@@ -62,11 +62,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     fetchActiveCustomProfile();
   }, [profileVersion, fetchActiveCustomProfile]);
 
+  const isEcoStandby = Boolean(status.eco_standby);
+  const selectedModeId = status.selected_power_mode ?? status.power_mode;
   const currentModeInfo = POWER_MODES.find((m) => m.id === status.power_mode) || POWER_MODES[1];
+  const selectedModeInfo = POWER_MODES.find((m) => m.id === selectedModeId) || POWER_MODES[1];
 
   const getDisplayPowerTarget = () => {
+    if (isEcoStandby && status.eco_target) {
+      return {
+        label: '节能待机',
+        pl1: status.eco_target.pl1_w,
+        tgp: status.eco_target.tgp_w,
+      };
+    }
+
     const presets = status.power_presets;
-    const isCustom = status.power_mode === 4;
+    const isCustom = !isEcoStandby && status.power_mode === 4;
 
     if (isCustom) {
       const pl1 = activeCustomProfile?.cpu_pl1_watts ?? (presets?.balance_pl1 ? presets.balance_pl1 : currentModeInfo.pl1);
@@ -89,15 +100,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       };
     }
 
-    let pl1 = currentModeInfo.pl1;
-    let tgp = currentModeInfo.tgp;
+    const effectivePresetMode = isEcoStandby ? 1 : status.power_mode;
+    const effectiveModeInfo = POWER_MODES.find((m) => m.id === effectivePresetMode) || POWER_MODES[0];
+    let pl1 = effectiveModeInfo.pl1;
+    let tgp = effectiveModeInfo.tgp;
 
     if (capabilities?.power_mode_watts) {
-      const modeKey = status.power_mode === 1 ? 'office' : status.power_mode === 3 ? 'turbo' : 'balance';
+      const modeKey = effectivePresetMode === 1 ? 'office' : effectivePresetMode === 3 ? 'turbo' : 'balance';
       const pl1Val = capabilities.power_mode_watts[modeKey];
       if (pl1Val !== undefined) {
         return {
-          label: '原厂目标',
+          label: isEcoStandby ? '节能待机 · 办公' : '原厂目标',
           pl1: pl1Val,
           tgp: 0,
         };
@@ -107,27 +120,27 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     const isPureIgpu = capabilities?.discrete_gpu === false || capabilities?.form_factor === 'thin_light';
 
     if (isPureIgpu) {
-      const thinLightPl1 = status.power_mode === 1 ? 35 : status.power_mode === 3 ? 54 : 45;
+      const thinLightPl1 = effectivePresetMode === 1 ? 35 : effectivePresetMode === 3 ? 54 : 45;
       return {
-        label: '原厂目标',
+        label: isEcoStandby ? '节能待机 · 办公' : '原厂目标',
         pl1: thinLightPl1,
         tgp: 0,
       };
     }
 
     if (presets && presets.hardware_read) {
-      switch (status.power_mode) {
+      switch (effectivePresetMode) {
         case 1: // Office
-          pl1 = presets.office_pl1 > 0 ? presets.office_pl1 : currentModeInfo.pl1;
-          tgp = presets.base_tgp > 0 ? presets.base_tgp : currentModeInfo.tgp;
+          pl1 = presets.office_pl1 > 0 ? presets.office_pl1 : effectiveModeInfo.pl1;
+          tgp = presets.base_tgp > 0 ? presets.base_tgp : effectiveModeInfo.tgp;
           break;
         case 2: // Balance
-          pl1 = presets.balance_pl1 > 0 ? presets.balance_pl1 : currentModeInfo.pl1;
-          tgp = presets.base_tgp > 0 ? presets.base_tgp + (presets.max_db || 0) : currentModeInfo.tgp;
+          pl1 = presets.balance_pl1 > 0 ? presets.balance_pl1 : effectiveModeInfo.pl1;
+          tgp = presets.base_tgp > 0 ? presets.base_tgp + (presets.max_db || 0) : effectiveModeInfo.tgp;
           break;
         case 3: // Beast
-          pl1 = presets.turbo_pl1 > 0 ? presets.turbo_pl1 : currentModeInfo.pl1;
-          tgp = presets.base_tgp > 0 ? presets.base_tgp + (presets.max_db || 0) : currentModeInfo.tgp;
+          pl1 = presets.turbo_pl1 > 0 ? presets.turbo_pl1 : effectiveModeInfo.pl1;
+          tgp = presets.base_tgp > 0 ? presets.base_tgp + (presets.max_db || 0) : effectiveModeInfo.tgp;
           break;
         default:
           break;
@@ -135,7 +148,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     }
 
     return {
-      label: presets?.hardware_read ? '原厂目标' : '参考值 (读取预设值失败)',
+      label: isEcoStandby
+        ? '节能待机 · 办公'
+        : presets?.hardware_read
+        ? '原厂目标'
+        : '参考值 (读取预设值失败)',
       pl1,
       tgp,
     };
@@ -158,25 +175,29 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               性能释放模式 (Power Profiles)
             </h3>
             <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              当前配置：{currentModeInfo.name} ({currentModeInfo.nameEn}) - {currentModeInfo.desc}
+              {isEcoStandby
+                ? `当前配置：节能待机 (ECO STANDBY) - Windows 最佳能效 · 15% 低速静音风扇（原选：${selectedModeInfo.name}）`
+                : `当前配置：${currentModeInfo.name} (${currentModeInfo.nameEn}) - ${currentModeInfo.desc}`}
             </p>
           </div>
           <div
-            style={{
-              padding: '4px 12px',
-              borderRadius: '20px',
-              background: `${currentModeInfo.color}20`,
-              border: `1px solid ${currentModeInfo.color}60`,
-              color: currentModeInfo.color,
-              fontSize: '11px',
-              fontWeight: 700,
-            }}
+            className={`power-target-pill ${isEcoStandby ? 'eco' : ''}`}
+            style={
+              isEcoStandby
+                ? undefined
+                : {
+                    background: `${currentModeInfo.color}20`,
+                    border: `1px solid ${currentModeInfo.color}60`,
+                    color: currentModeInfo.color,
+                  }
+            }
           >
             {powerTarget.label} PL1: {powerTarget.pl1}W{capabilities?.discrete_gpu !== false ? ` | TGP: ${powerTarget.tgp > 0 ? `${powerTarget.tgp}W` : '--'}` : ''}
           </div>
         </div>
         <ModeSelector
-          currentMode={status.power_mode}
+          currentMode={isEcoStandby ? 0 : status.power_mode}
+          suspendedMode={isEcoStandby ? selectedModeId : undefined}
           capabilities={capabilities}
           isDcOnline={status.is_dc_online}
           unlockBatteryLimit={status.unlock_battery_power_limit}

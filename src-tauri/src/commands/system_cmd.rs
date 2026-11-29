@@ -18,6 +18,9 @@ pub use crate::system::power_mode::{FactoryPowerPresets, get_factory_power_prese
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HardwareState {
     pub power_mode: u8,
+    pub selected_power_mode: u8,
+    pub eco_standby: bool,
+    pub eco_target: Option<crate::system::eco_standby::EcoTarget>,
     pub fan_boost: bool,
     pub battery_limit: u8,
     pub cpu_temp: i32,
@@ -129,6 +132,9 @@ pub fn collect_hardware_state(
                 cfg.takeover_oem,
             )
         });
+    let selected_power_mode = crate::system::mode::selected();
+    let eco_standby = crate::system::eco_standby::is_active();
+    let eco_target = crate::system::eco_standby::display_target();
 
     let monitors = display::get_all_monitors();
     let primary_mon = monitors.iter().find(|m| m.is_primary).or_else(|| monitors.first());
@@ -142,6 +148,9 @@ pub fn collect_hardware_state(
 
     HardwareState {
         power_mode,
+        selected_power_mode,
+        eco_standby,
+        eco_target,
         fan_boost,
         battery_limit,
         cpu_temp,

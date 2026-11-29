@@ -53,7 +53,7 @@ pub fn set_preset_fan_policy(policy: String) -> Result<PresetFanInfo, String> {
         c.preset_fan_policy = policy;
         c.clone()
     });
-    if (1..=3).contains(&cfg.power_mode) && !cfg.fan_boost {
+    if (1..=3).contains(&cfg.power_mode) && !cfg.fan_boost && !crate::system::eco_standby::is_active() {
         crate::system::power::apply_mode_fan_table(cfg.power_mode);
     }
     Ok(get_preset_fan_info())

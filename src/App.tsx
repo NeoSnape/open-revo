@@ -9,6 +9,9 @@ import { ModelCapabilities } from './plugins/plugin_manifest';
 
 const DEFAULT_STATE: HardwareState = {
   power_mode: 2,
+  selected_power_mode: 2,
+  eco_standby: false,
+  eco_target: null,
   fan_boost: false,
   battery_limit: 80,
   cpu_temp: 45,
@@ -75,7 +78,31 @@ export default function App() {
     fan_boost?: { val: boolean; expiry: number };
     battery_limit?: { val: number; expiry: number };
     power_mode?: { val: PowerMode; expiry: number };
+    eco_standby?: { val: boolean; expiry: number };
   }>({});
+
+  const mergeLocks = useCallback((state: HardwareState): HardwareState => {
+    const now = Date.now();
+    const lock = overrideLockRef.current;
+    const merged: HardwareState = { ...state };
+    if (lock.fan_boost && now < lock.fan_boost.expiry) {
+      merged.fan_boost = lock.fan_boost.val;
+    }
+    if (lock.battery_limit && now < lock.battery_limit.expiry) {
+      merged.battery_limit = lock.battery_limit.val;
+    }
+    if (lock.power_mode && now < lock.power_mode.expiry) {
+      merged.power_mode = lock.power_mode.val;
+      merged.selected_power_mode = lock.power_mode.val;
+    }
+    if (lock.eco_standby && now < lock.eco_standby.expiry) {
+      merged.eco_standby = lock.eco_standby.val;
+      if (!lock.eco_standby.val) {
+        merged.eco_target = null;
+      }
+    }
+    return merged;
+  }, []);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -114,27 +141,13 @@ export default function App() {
   const fetchStatus = useCallback(async () => {
     try {
       const state = await invoke<HardwareState>('get_hardware_status');
-      const now = Date.now();
-      const lock = overrideLockRef.current;
-      setHardwareState((_prev) => {
-        let merged = { ...state };
-        if (lock.fan_boost && now < lock.fan_boost.expiry) {
-          merged.fan_boost = lock.fan_boost.val;
-        }
-        if (lock.battery_limit && now < lock.battery_limit.expiry) {
-          merged.battery_limit = lock.battery_limit.val;
-        }
-        if (lock.power_mode && now < lock.power_mode.expiry) {
-          merged.power_mode = lock.power_mode.val;
-        }
-        return merged;
-      });
+      setHardwareState(() => mergeLocks(state));
       setIsTauriEnv(true);
     } catch {
       // In standalone web browser dev mode, keep simulation state
       setIsTauriEnv(false);
     }
-  }, []);
+  }, [mergeLocks]);
 
   useEffect(() => {
     let disposed = false;
@@ -248,22 +261,7 @@ export default function App() {
     let unlistenTelemetry: (() => void) | undefined;
     registerUnlisten(
       listen<HardwareState>('hardware-state-updated', (event) => {
-        const state = event.payload;
-        const now = Date.now();
-        const lock = overrideLockRef.current;
-        setHardwareState((_prev) => {
-          let merged = { ...state };
-          if (lock.fan_boost && now < lock.fan_boost.expiry) {
-            merged.fan_boost = lock.fan_boost.val;
-          }
-          if (lock.battery_limit && now < lock.battery_limit.expiry) {
-            merged.battery_limit = lock.battery_limit.val;
-          }
-          if (lock.power_mode && now < lock.power_mode.expiry) {
-            merged.power_mode = lock.power_mode.val;
-          }
-          return merged;
-        });
+        setHardwareState(() => mergeLocks(event.payload));
         setIsTauriEnv(true);
       }),
       (un) => { unlistenTelemetry = un; }
@@ -300,6 +298,7 @@ export default function App() {
     let unlistenUnlockBattery: (() => void) | undefined;
     let unlistenGpuLimits: (() => void) | undefined;
     let unlistenPowerPresets: (() => void) | undefined;
+    let unlistenEcoStandby: (() => void) | undefined;
 
     registerUnlisten(
       listen<boolean>('window-visibility-changed', (event) => {
@@ -314,6 +313,7 @@ export default function App() {
         const msg = typeof event.payload === 'string' ? event.payload : String(event.payload ?? '');
         if (msg) {
           overrideLockRef.current.power_mode = undefined;
+          overrideLockRef.current.eco_standby = undefined;
           showToast(msg);
           fetchStatus();
         }
@@ -383,11 +383,36 @@ export default function App() {
       registerUnlisten(
         listen<number>('physical-mode-switched', (event) => {
           const nextMode = event.payload as PowerMode;
+          const expiry = Date.now() + 5000;
           console.log('[Hardware Key] Mode switched by chassis Q-Key to:', nextMode);
-          overrideLockRef.current.power_mode = { val: nextMode, expiry: Date.now() + 5000 };
-          setHardwareState((prev) => ({ ...prev, power_mode: nextMode }));
+          overrideLockRef.current.power_mode = { val: nextMode, expiry };
+          overrideLockRef.current.eco_standby = { val: false, expiry };
+          setHardwareState((prev) => ({
+            ...prev,
+            power_mode: nextMode,
+            selected_power_mode: nextMode,
+            eco_standby: false,
+            eco_target: null,
+          }));
         }),
         (fn) => { unlistenMode = fn; }
+      );
+
+      registerUnlisten(
+        listen<boolean>('eco-standby-state-changed', (event) => {
+          const enabled = Boolean(event.payload);
+          if (enabled) {
+            overrideLockRef.current.power_mode = undefined;
+          }
+          overrideLockRef.current.eco_standby = { val: enabled, expiry: Date.now() + 3000 };
+          setHardwareState((prev) => ({
+            ...prev,
+            eco_standby: enabled,
+            eco_target: enabled ? prev.eco_target : null,
+          }));
+          fetchStatus();
+        }),
+        (fn) => { unlistenEcoStandby = fn; }
       );
 
       registerUnlisten(
@@ -464,24 +489,34 @@ export default function App() {
       if (unlistenUnlockBattery) unlistenUnlockBattery();
       if (unlistenGpuLimits) unlistenGpuLimits();
       if (unlistenPowerPresets) unlistenPowerPresets();
+      if (unlistenEcoStandby) unlistenEcoStandby();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('resize', syncModeWithWindowSize);
       window.removeEventListener('focus', syncModeWithWindowSize);
     };
-  }, [fetchStatus, showToast]);
+  }, [fetchStatus, mergeLocks, showToast]);
 
   // Power mode
   const handleSetPowerMode = async (mode: PowerMode) => {
-    overrideLockRef.current.power_mode = { val: mode, expiry: Date.now() + 5000 };
-    setHardwareState((prev) => ({ ...prev, power_mode: mode }));
+    const expiry = Date.now() + 5000;
+    overrideLockRef.current.power_mode = { val: mode, expiry };
+    overrideLockRef.current.eco_standby = { val: false, expiry };
+    setHardwareState((prev) => ({
+      ...prev,
+      power_mode: mode,
+      selected_power_mode: mode,
+      eco_standby: false,
+      eco_target: null,
+    }));
     if (isTauriEnv) {
       try {
         await invoke('set_power_mode', { mode });
       } catch (e) {
         // Refused (e.g. Beast/Custom on battery): stop showing the mode that was not applied.
         console.error('Failed to set power mode:', e);
-        overrideLockRef.current.power_mode = { val: mode, expiry: 0 };
+        overrideLockRef.current.power_mode = undefined;
+        overrideLockRef.current.eco_standby = undefined;
         showToast(String(e));
         fetchStatus();
       }

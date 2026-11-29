@@ -17,7 +17,7 @@ const HELP: &str = "orv - OpenRevo 命令行
   orv gpu [hybrid|dgpu|igpu --yes [--reboot]]   显卡模式（需重启）
   orv hz <刷新率>                   如 orv hz 60 / orv hz 300
   orv awake on|off                  防休眠
-  orv standby [on|off]              节能待机（Windows 最佳能效 + CPU 45W 办公功耗 + 15% 低速静音风扇）
+  orv standby [on|off]              节能待机（Windows 最佳能效 + 45W/65W 办公级功耗 + 15% 低速静音风扇）
   orv osd on|off                    游戏内 RTSS OSD
   orv light on|off|<亮度>           键盘灯
   orv lock win|fn on|off            Win 键锁 / Fn 锁
@@ -422,7 +422,7 @@ fn main() {
                 let on = on_off(p(1));
                 call("eco_standby", json!({ "on": on }));
                 if on {
-                    println!("节能待机已开启（Windows 最佳能效 + CPU 45W + 15% 低速静音风扇）");
+                    println!("节能待机已开启（Windows 最佳能效 + CPU 45W / GPU 65W + 15% 低速静音风扇）");
                 } else {
                     println!("节能待机已关闭，已恢复原电源与性能模式");
                 }
@@ -433,7 +433,7 @@ fn main() {
                 Some("off") => {
                     eprintln!("提示：`orv screen off|on` 已重构为 `orv standby on|off`");
                     call("screen_off", json!({}));
-                    println!("节能待机已开启（Windows 最佳能效 + CPU 45W + 15% 低速静音风扇）");
+                    println!("节能待机已开启（Windows 最佳能效 + CPU 45W / GPU 65W + 15% 低速静音风扇）");
                 }
                 Some("on") => {
                     eprintln!("提示：`orv screen off|on` 已重构为 `orv standby on|off`");

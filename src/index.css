@@ -397,6 +397,46 @@ button {
   box-shadow: 0 0 16px rgba(6, 182, 212, 0.35);
 }
 
+.mode-btn.suspended {
+  border-style: dashed;
+  border-color: var(--accent-cool-border);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-secondary);
+}
+
+.mode-btn.suspended:hover {
+  border-style: solid;
+  border-color: var(--accent-cool);
+  color: #fff;
+}
+
+.m-btn-action.suspended {
+  border-style: dashed;
+  border-color: var(--accent-cool-border);
+  opacity: 0.85;
+}
+
+.m-btn-action.suspended:hover {
+  border-style: solid;
+  border-color: var(--accent-cool);
+  opacity: 1;
+}
+
+.power-target-pill {
+  padding: 4px 12px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.power-target-pill.eco {
+  background: var(--accent-cool-dim);
+  border: 1px solid var(--accent-cool-border);
+  color: var(--accent-cool);
+  box-shadow: 0 0 12px var(--accent-cool-glow);
+}
+
 .mode-btn .mode-title {
   font-size: 12px;
   font-weight: 700;
@@ -895,6 +935,37 @@ button {
   border-color: rgba(255, 255, 255, 0.5) !important;
   color: #ffffff !important;
   box-shadow: 0 0 16px rgba(255, 255, 255, 0.12) !important;
+}
+
+[data-theme="mono"] .mode-btn.suspended {
+  border-style: dashed !important;
+  border-color: rgba(255, 255, 255, 0.32) !important;
+  background: rgba(255, 255, 255, 0.02) !important;
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
+[data-theme="mono"] .mode-btn.suspended:hover {
+  border-style: solid !important;
+  border-color: rgba(255, 255, 255, 0.65) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #ffffff !important;
+}
+
+[data-theme="mono"] .m-btn-action.suspended {
+  border-style: dashed !important;
+  border-color: rgba(255, 255, 255, 0.34) !important;
+}
+
+[data-theme="mono"] .m-btn-action.suspended:hover {
+  border-style: solid !important;
+  border-color: rgba(255, 255, 255, 0.65) !important;
+}
+
+[data-theme="mono"] .power-target-pill.eco {
+  background: rgba(255, 255, 255, 0.12) !important;
+  border: 1px solid rgba(255, 255, 255, 0.38) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.1) !important;
 }
 
 /* 4. 状态切换按钮 */

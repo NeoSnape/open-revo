@@ -9,8 +9,16 @@ export interface DisplayMonitor {
   supported_rates: number[];
 }
 
+export interface EcoTarget {
+  pl1_w: number;
+  tgp_w: number;
+}
+
 export interface HardwareState {
-  power_mode: number;         // 1: Office, 2: Balance, 3: Beast, 4: Custom
+  power_mode: number;         // 1: Office, 2: Balance, 3: Beast, 4: Custom (effective EC mode)
+  selected_power_mode?: number; // User's persisted choice (preserved during Eco Standby)
+  eco_standby?: boolean;      // true while Eco Standby override is active
+  eco_target?: EcoTarget | null; // Active Eco Standby AC target (null on battery / when off)
   fan_boost: boolean;        // true if max fan
   battery_limit: number;      // 80 or 100
   cpu_temp: number;          // °C
