@@ -117,8 +117,8 @@ pub fn run() {
             commands::hardware_cmd::get_miniled_support,
             commands::hardware_cmd::get_miniled_status,
             commands::hardware_cmd::set_miniled_status,
-            commands::hardware_cmd::turn_off_screen,
-            commands::hardware_cmd::turn_on_screen,
+            commands::hardware_cmd::set_eco_standby,
+            commands::hardware_cmd::get_eco_standby,
             commands::hardware_cmd::set_win_key_locked,
             commands::hardware_cmd::resize_window,
             commands::hardware_cmd::fit_mini_window_height,
@@ -257,8 +257,8 @@ pub fn run() {
         ])
         .setup(move |app| {
             crate::system::boot_trace::boot_log("SETUP", "Tauri setup closure entered");
-            // First thing: a previous run that died while the screen was blanked left the backlight at 0.
-            crate::system::screen_blank::recover_after_crash();
+            // First thing: if a previous run died during Eco Standby, restore Windows Power Mode overlay.
+            crate::system::eco_standby::recover_after_crash();
             crate::system::mode::init(app.handle().clone(), Arc::clone(&ec_for_mode));
             crate::system::actuator::UnifiedPowerActuator::global().bind_app_handle(app.handle().clone());
             crate::system::webview_orchestrator::WebviewOrchestrator::global().bind_app_handle(app.handle().clone());
@@ -349,7 +349,7 @@ pub fn run() {
         .run(|_app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 println!("[OpenRevo] Process exiting. Executing clean webview shutdown and hardware safety shutdown...");
-                crate::system::screen_blank::unblank_on_exit();
+                crate::system::eco_standby::disable_on_exit();
                 crate::system::webview_orchestrator::WebviewOrchestrator::global().safe_shutdown_all_subviews();
                 crate::system::tray::safe_hardware_shutdown_on_exit();
                 crate::system::rtss_osd::release_now();

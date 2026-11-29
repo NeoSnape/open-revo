@@ -134,10 +134,9 @@ pub fn dispatch_action(app: AppHandle, binding: ShortcutBinding) {
                 simulate_win32_key(0xAF); // VK_VOLUME_UP
             }
 
-            // 10. Turn Monitor Off: same black-overlay blank as the button (a real display power-off
-            // is the Modern Standby trigger on this machine and would suspend everything).
+            // 10. Legacy MonitorOff shortcut action -> toggle Eco Standby
             ShortcutAction::MonitorOff => {
-                let _ = crate::system::switches::turn_off_screen();
+                let _ = crate::system::eco_standby::toggle();
             }
 
             // 11. Lock Workstation

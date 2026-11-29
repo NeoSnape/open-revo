@@ -133,7 +133,7 @@ pub fn set_screen_suspended(suspended: bool) {
 
 /// Check if telemetry heartbeat should be actively pulsing (Level 1)
 pub fn is_telemetry_active() -> bool {
-    if is_paused_for_sleep() || crate::system::screen_blank::is_active() {
+    if is_paused_for_sleep() || crate::system::power_listener::is_display_off() {
         return false;
     }
     MAIN_WINDOW_VISIBLE.load(Ordering::Relaxed)
@@ -141,10 +141,10 @@ pub fn is_telemetry_active() -> bool {
 }
 
 /// Determine whether NVIDIA dGPU queries (NVAPI) should be executed
-/// CRITICAL DEFENSE: If no GPU metrics are requested and main console is closed (or screen blanked/suspended),
+/// CRITICAL DEFENSE: If no GPU metrics are requested and main console is closed (or display powered off/suspended),
 /// NEVER query GPU to prevent waking up NVIDIA dGPU from D3Cold ultra-low power state.
 pub fn should_query_gpu() -> bool {
-    if is_paused_for_sleep() || crate::system::screen_blank::is_active() {
+    if is_paused_for_sleep() || crate::system::power_listener::is_display_off() {
         return false;
     }
     if MAIN_WINDOW_VISIBLE.load(Ordering::Relaxed) {
@@ -190,7 +190,7 @@ pub fn start_telemetry_loop(
                     // State 1: Active Pulse (1.5s interval)
                     let query_gpu = should_query_gpu();
                     let state = collect_hardware_state(&ec_bridge, &gpu_bridge, query_gpu);
-                    if !is_paused_for_sleep() && !crate::system::screen_blank::is_active() {
+                    if !is_paused_for_sleep() && !crate::system::power_listener::is_display_off() {
                         let _ = app.emit("hardware-state-updated", &state);
                     }
                     let post_gen = current_wake_gen();

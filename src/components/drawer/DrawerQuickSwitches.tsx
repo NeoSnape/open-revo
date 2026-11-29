@@ -22,6 +22,7 @@ interface QuickSwitchesState {
   camera: boolean;
   mic: boolean;
   keep_awake: boolean;
+  eco_standby: boolean;
 }
 
 import { ModelCapabilities } from '../../plugins/plugin_manifest';
@@ -45,10 +46,12 @@ export const DrawerQuickSwitches: React.FC<DrawerQuickSwitchesProps> = ({
     camera: boolean;
     mic: boolean;
     keep_awake: boolean;
+    eco_standby: boolean;
   }>({
     camera: true,
     mic: true,
     keep_awake: false,
+    eco_standby: false,
   });
 
   const syncSwitches = () => {
@@ -59,13 +62,14 @@ export const DrawerQuickSwitches: React.FC<DrawerQuickSwitchesProps> = ({
             camera: res.camera,
             mic: res.mic,
             keep_awake: res.keep_awake,
+            eco_standby: !!res.eco_standby,
           });
         }
       })
       .catch((err) => console.warn('Failed to get quick switches:', err));
   };
 
-  const toggleSwitch = async (name: 'camera' | 'mic' | 'keep_awake') => {
+  const toggleSwitch = async (name: 'camera' | 'mic' | 'keep_awake' | 'eco_standby') => {
     const current = switches[name];
     const target = !current;
     setSwitches((prev) => ({ ...prev, [name]: target }));
@@ -84,6 +88,7 @@ export const DrawerQuickSwitches: React.FC<DrawerQuickSwitchesProps> = ({
     let unlistenCam: (() => void) | undefined;
     let unlistenMic: (() => void) | undefined;
     let unlistenKeepAwake: (() => void) | undefined;
+    let unlistenEcoStandby: (() => void) | undefined;
 
     listen<boolean>('camera-state-changed', (e) => {
       setSwitches((p) => ({ ...p, camera: e.payload }));
@@ -97,11 +102,16 @@ export const DrawerQuickSwitches: React.FC<DrawerQuickSwitchesProps> = ({
       setSwitches((p) => ({ ...p, keep_awake: e.payload }));
     }).then((fn) => { unlistenKeepAwake = fn; });
 
+    listen<boolean>('eco-standby-state-changed', (e) => {
+      setSwitches((p) => ({ ...p, eco_standby: e.payload }));
+    }).then((fn) => { unlistenEcoStandby = fn; });
+
     return () => {
       window.removeEventListener('focus', syncSwitches);
       if (unlistenCam) unlistenCam();
       if (unlistenMic) unlistenMic();
       if (unlistenKeepAwake) unlistenKeepAwake();
+      if (unlistenEcoStandby) unlistenEcoStandby();
     };
   }, []);
 
@@ -163,20 +173,18 @@ export const DrawerQuickSwitches: React.FC<DrawerQuickSwitchesProps> = ({
           <span className="m-quick-btn-label">防休眠</span>
         </button>
 
-        {/* 6. 关闭屏幕（黑屏不待机，按键恢复） */}
+        {/* 6. 节能待机（Windows 最佳能效 + 45W/65W 办公级功耗 + 15% 低速静音风扇） */}
         <button
-          className="m-quick-btn"
-          onClick={async () => {
-            try {
-              await invoke('turn_off_screen');
-            } catch (e) {
-              console.error('Failed to turn off screen:', e);
-            }
-          }}
-          title="物理关闭屏幕背光（约 5 秒无操作后断电），后台程序继续满血不休眠；动键鼠恢复"
+          className={`m-quick-btn ${switches.eco_standby ? 'active' : ''}`}
+          onClick={() => checkOemGuard(() => toggleSwitch('eco_standby'))}
+          title={
+            switches.eco_standby
+              ? '节能待机已开启（Windows 最佳能效 + CPU 45W 办公功耗 + 15% 低速静音风扇；点击关闭恢复原模式）'
+              : '节能待机：切 Windows 最佳能效 + CPU 45W 办公功耗 + 15% 低速静音风扇，适合插电后台常驻'
+          }
         >
           <Moon size={16} />
-          <span className="m-quick-btn-label">关闭屏幕</span>
+          <span className="m-quick-btn-label">节能待机</span>
         </button>
       </div>
 

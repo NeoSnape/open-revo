@@ -107,7 +107,8 @@ fn status(app: &AppHandle, args: &Value) -> Value {
         "battery": { "percent": bat, "ac": s.is_dc_online, "charging": charging },
         "refresh_hz": s.refresh_rate, "refresh_available": s.available_refresh_rates,
         "keep_awake": crate::system::switches::is_keep_awake(),
-        "screen_off": crate::system::switches::is_screen_off(),
+        "eco_standby": crate::system::eco_standby::is_active(),
+        "display_off": crate::system::power_listener::is_display_off(),
         "rtss_osd": cfg.rtss_osd_enabled,
         "win_key_locked": s.win_key_locked,
     })
@@ -137,7 +138,7 @@ const UNELEVATED_ALLOWED: &[&str] = &[
     "set_power_mode", "set_fan_boost", "set_preset_fan_policy", "set_active_profile_id",
     "switch_refresh_rate", "set_display_monitor_refresh_rate", "set_display_brightness", "set_miniled_status",
     "set_win_key_locked", "set_rtss_osd_enabled", "set_osd_config", "save_osd_config", "trigger_osd_preview",
-    "turn_off_screen", "turn_on_screen", "apply_keyboard_lighting", "set_keyboard_sleep_timeout",
+    "set_eco_standby", "get_eco_standby", "apply_keyboard_lighting", "set_keyboard_sleep_timeout",
     "set_lighting_sleep_timer", "set_wake_window_mode", "set_mini_auto_hide",
 ];
 
@@ -254,7 +255,7 @@ fn dispatch(app: &AppHandle, cmd: &str, args: &Value, client_elevated: bool) -> 
         }
         "switch" => {
             let name = arg_str(args, "name")?;
-            if !matches!(name, "wifi" | "bluetooth" | "touchpad" | "camera" | "mic" | "win_key" | "fn_lock" | "keep_awake") {
+            if !matches!(name, "wifi" | "bluetooth" | "touchpad" | "camera" | "mic" | "win_key" | "fn_lock" | "keep_awake" | "eco_standby") {
                 return Err(format!("unknown switch '{}'", name));
             }
             let on = arg_bool(args, "on")?;
@@ -267,13 +268,24 @@ fn dispatch(app: &AppHandle, cmd: &str, args: &Value, client_elevated: bool) -> 
             changed(json!({ "switch": name, "on": res }))
         }
         "switches" => Ok(to_value(switches_cmd::get_device_switches())),
+        "eco_standby" => {
+            let res = match args.get("on").and_then(|v| v.as_bool()) {
+                Some(on) => display_cmd::set_eco_standby(on)?,
+                None => display_cmd::get_eco_standby(),
+            };
+            if args.get("on").is_some() {
+                changed(json!({ "eco_standby": res }))
+            } else {
+                Ok(json!({ "eco_standby": res }))
+            }
+        }
         "screen_off" => {
-            display_cmd::turn_off_screen()?;
-            Ok(json!({ "screen_off": true }))
+            let res = display_cmd::set_eco_standby(true)?;
+            changed(json!({ "eco_standby": res }))
         }
         "screen_on" => {
-            display_cmd::turn_on_screen();
-            Ok(json!({ "screen_off": false }))
+            let res = display_cmd::set_eco_standby(false)?;
+            changed(json!({ "eco_standby": res }))
         }
         "light" => {
             let lighting = app.state::<crate::driver::ite_lighting::SharedIteLightingManager>();

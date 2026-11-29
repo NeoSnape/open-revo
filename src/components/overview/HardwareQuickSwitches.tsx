@@ -24,6 +24,7 @@ export interface QuickSwitchesState {
   win_key: boolean;
   fn_lock: boolean;
   keep_awake: boolean;
+  eco_standby: boolean;
 }
 
 interface HardwareQuickSwitchesProps {
@@ -47,6 +48,7 @@ export const HardwareQuickSwitches: React.FC<HardwareQuickSwitchesProps> = ({
     win_key: status.win_key_locked,
     fn_lock: false,
     keep_awake: false,
+    eco_standby: false,
   });
 
   const [togglingSwitches, setTogglingSwitches] = useState<Record<string, boolean>>({});
@@ -70,6 +72,7 @@ export const HardwareQuickSwitches: React.FC<HardwareQuickSwitchesProps> = ({
     let unlistenWinLock: (() => void) | undefined;
     let unlistenFnLock: (() => void) | undefined;
     let unlistenKeepAwake: (() => void) | undefined;
+    let unlistenEcoStandby: (() => void) | undefined;
 
     listen<boolean>('touchpad-state-changed', (event) => {
       setSwitches((prev) => ({ ...prev, touchpad: event.payload }));
@@ -103,6 +106,10 @@ export const HardwareQuickSwitches: React.FC<HardwareQuickSwitchesProps> = ({
       setSwitches((prev) => ({ ...prev, keep_awake: event.payload }));
     }).then((fn) => { unlistenKeepAwake = fn; });
 
+    listen<boolean>('eco-standby-state-changed', (event) => {
+      setSwitches((prev) => ({ ...prev, eco_standby: event.payload }));
+    }).then((fn) => { unlistenEcoStandby = fn; });
+
     return () => {
       window.removeEventListener('focus', fetchSwitches);
       if (unlistenTouchpad) unlistenTouchpad();
@@ -113,6 +120,7 @@ export const HardwareQuickSwitches: React.FC<HardwareQuickSwitchesProps> = ({
       if (unlistenWinLock) unlistenWinLock();
       if (unlistenFnLock) unlistenFnLock();
       if (unlistenKeepAwake) unlistenKeepAwake();
+      if (unlistenEcoStandby) unlistenEcoStandby();
     };
   }, []);
 
@@ -323,17 +331,15 @@ export const HardwareQuickSwitches: React.FC<HardwareQuickSwitchesProps> = ({
           <div className="oem-switch-title">防休眠</div>
         </div>
 
-        {/* 10. 关闭屏幕（黑屏不待机，按键恢复） */}
+        {/* 10. 节能待机开关 */}
         <div
-          onClick={async () => {
-            try {
-              await invoke('turn_off_screen');
-            } catch (e) {
-              console.error('Failed to turn off screen:', e);
-            }
-          }}
-          title="关闭屏幕：约 5 秒无操作后物理关闭背光，系统不休眠、后台继续满血运行；动键鼠恢复"
-          className="oem-switch-card cursor-pointer"
+          onClick={() => handleToggleSwitch('eco_standby')}
+          title={
+            switches.eco_standby
+              ? '节能待机已开启：Windows 最佳能效 + CPU 45W 办公功耗 + 15% 低速静音风扇（点击关闭恢复原模式）'
+              : '节能待机：切 Windows 最佳能效 + CPU 45W 办公功耗 + 15% 低速静音风扇，适合插电后台常驻'
+          }
+          className={`oem-switch-card cursor-pointer ${switches.eco_standby ? 'active' : ''} ${togglingSwitches.eco_standby ? 'opacity-60 cursor-wait' : ''}`}
         >
           <div className="oem-bracket-tl" />
           <div className="oem-bracket-tr" />
@@ -343,7 +349,7 @@ export const HardwareQuickSwitches: React.FC<HardwareQuickSwitchesProps> = ({
           <div className="oem-icon-badge">
             <Moon className="w-4 h-4" />
           </div>
-          <div className="oem-switch-title">关闭屏幕</div>
+          <div className="oem-switch-title">节能待机</div>
         </div>
       </div>
     </div>

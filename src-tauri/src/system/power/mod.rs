@@ -4,7 +4,7 @@ pub mod oem_sync;
 pub mod ppm;
 pub mod presets;
 
-pub use ec_mode::apply_ec_hardware_mode;
+pub use ec_mode::{apply_ec_custom_profile, apply_ec_hardware_mode};
 pub use fan_table::{
     apply_fan_table_to_ec, apply_mode_fan_table, build_custom_fan_table, get_mode_fan_table,
     FanTableData, ModelFanTables,
@@ -56,9 +56,11 @@ extern "system" {
 }
 
 type FnPowerSetActiveOverlayScheme = unsafe extern "system" fn(*const GUID) -> u32;
+type FnPowerGetActualOverlayScheme = unsafe extern "system" fn(*mut GUID) -> u32;
 
 struct PowrProfFns {
     set_overlay: Option<FnPowerSetActiveOverlayScheme>,
+    get_overlay: Option<FnPowerGetActualOverlayScheme>,
     call_nt_power: Option<FnCallNtPowerInformation>,
 }
 
@@ -69,16 +71,23 @@ fn powrprof_fns() -> &'static PowrProfFns {
         if h_mod.is_null() {
             return PowrProfFns {
                 set_overlay: None,
+                get_overlay: None,
                 call_nt_power: None,
             };
         }
         let p_overlay = GetProcAddress(h_mod, c"PowerSetActiveOverlayScheme".as_ptr().cast());
+        let p_get_overlay = GetProcAddress(h_mod, c"PowerGetActualOverlayScheme".as_ptr().cast());
         let p_nt_power = GetProcAddress(h_mod, c"CallNtPowerInformation".as_ptr().cast());
         PowrProfFns {
             set_overlay: if p_overlay.is_null() {
                 None
             } else {
                 Some(std::mem::transmute::<*mut std::ffi::c_void, FnPowerSetActiveOverlayScheme>(p_overlay))
+            },
+            get_overlay: if p_get_overlay.is_null() {
+                None
+            } else {
+                Some(std::mem::transmute::<*mut std::ffi::c_void, FnPowerGetActualOverlayScheme>(p_get_overlay))
             },
             call_nt_power: if p_nt_power.is_null() {
                 None
@@ -94,6 +103,84 @@ fn set_active_overlay_scheme(guid_ptr: *const GUID) -> u32 {
         Some(func) => unsafe { func(guid_ptr) },
         None => 2,
     }
+}
+
+pub fn set_overlay_unconditional(guid: &GUID) -> Result<(), u32> {
+    let ret = set_active_overlay_scheme(guid as *const GUID);
+    if ret == 0 { Ok(()) } else { Err(ret) }
+}
+
+pub fn get_actual_overlay_scheme() -> Option<GUID> {
+    let func = powrprof_fns().get_overlay?;
+    let mut g = GUID_BALANCED;
+    let ret = unsafe { func(&mut g as *mut GUID) };
+    if ret == 0 { Some(g) } else { None }
+}
+
+pub fn format_overlay_guid(g: &GUID) -> String {
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        g.data1,
+        g.data2,
+        g.data3,
+        g.data4[0],
+        g.data4[1],
+        g.data4[2],
+        g.data4[3],
+        g.data4[4],
+        g.data4[5],
+        g.data4[6],
+        g.data4[7],
+    )
+}
+
+pub fn parse_overlay_guid(s: &str) -> Option<GUID> {
+    let hex: String = s.trim().trim_matches(|c| c == '{' || c == '}').chars().filter(|&c| c != '-').collect();
+    if hex.len() != 32 {
+        return None;
+    }
+    let d1 = u32::from_str_radix(&hex[0..8], 16).ok()?;
+    let d2 = u16::from_str_radix(&hex[8..12], 16).ok()?;
+    let d3 = u16::from_str_radix(&hex[12..16], 16).ok()?;
+    let mut d4 = [0u8; 8];
+    for i in 0..8 {
+        d4[i] = u8::from_str_radix(&hex[16 + i * 2..18 + i * 2], 16).ok()?;
+    }
+    Some(GUID { data1: d1, data2: d2, data3: d3, data4: d4 })
+}
+
+fn read_overlay_reg_slot(value_name: windows::core::PCWSTR) -> GUID {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let mut buf = [0u16; 128];
+    let mut size = (buf.len() * 2) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes"),
+            value_name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        )
+    };
+    if status.is_err() {
+        return GUID_BALANCED;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let s = String::from_utf16_lossy(&buf[..len]);
+    parse_overlay_guid(&s).unwrap_or(GUID_BALANCED)
+}
+
+/// Read the saved Windows Power Mode overlay GUIDs for `(AC, DC)` directly from the registry.
+/// Empty or missing values correspond to Balanced (`GUID_BALANCED` / all zeros).
+pub fn read_overlay_registry_slots() -> (GUID, GUID) {
+    use windows::core::w;
+    (
+        read_overlay_reg_slot(w!("ActiveOverlayAcPowerScheme")),
+        read_overlay_reg_slot(w!("ActiveOverlayDcPowerScheme")),
+    )
 }
 
 #[repr(C)]
@@ -132,7 +219,13 @@ pub fn get_cpu_frequency_info() -> Option<(u32, u32, u32)> {
     }
 }
 
-static POWER_MODE_LOCK: std::sync::Mutex<Option<(u8, std::time::Instant)>> = std::sync::Mutex::new(None);
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum PowerApplyKey {
+    Preset(u8),
+    EcoCustom,
+}
+
+static POWER_MODE_LOCK: std::sync::Mutex<Option<(PowerApplyKey, std::time::Instant)>> = std::sync::Mutex::new(None);
 
 /// Apply full-stack performance release mode across Windows Power Overlay, Power Plan, and Motherboard EC
 pub fn apply_full_power_mode(ui_mode: u8) {
@@ -141,13 +234,13 @@ pub fn apply_full_power_mode(ui_mode: u8) {
         Err(poisoned) => poisoned.into_inner(),
     };
 
-    if let Some((last_mode, last_time)) = *lock {
-        if last_mode == ui_mode && last_time.elapsed() < std::time::Duration::from_millis(600) {
+    if let Some((last_key, last_time)) = *lock {
+        if last_key == PowerApplyKey::Preset(ui_mode) && last_time.elapsed() < std::time::Duration::from_millis(600) {
             crate::log_info!("POWER_MODE", "apply_full_power_mode for mode {} debounced (applied {:?} ago)", ui_mode, last_time.elapsed());
             return;
         }
     }
-    *lock = Some((ui_mode, std::time::Instant::now()));
+    *lock = Some((PowerApplyKey::Preset(ui_mode), std::time::Instant::now()));
 
     crate::log_info!("POWER_MODE", "=== Apply Full Power Mode: UI Mode {} ===", ui_mode);
 
@@ -168,6 +261,28 @@ pub fn apply_full_power_mode(ui_mode: u8) {
             .unwrap_or(cfg.custom_profile);
         sync_oem_mode4_profile(&active_profile);
     }
+}
+
+/// Apply Eco Standby's synthetic low-power custom EC profile (Office-class 45W CPU / 65W GPU +
+/// flat 15% low-RPM fan table via ADDR_CUSTOM_MODE=65). Skips OEM JSON sync and Windows overlay
+/// (eco_standby owns the Windows overlay lifecycle directly).
+pub fn apply_eco_custom_power_mode() {
+    let mut lock = match POWER_MODE_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+
+    if let Some((last_key, last_time)) = *lock {
+        if last_key == PowerApplyKey::EcoCustom && last_time.elapsed() < std::time::Duration::from_millis(600) {
+            crate::log_info!("POWER_MODE", "apply_eco_custom_power_mode debounced (applied {:?} ago)", last_time.elapsed());
+            return;
+        }
+    }
+    *lock = Some((PowerApplyKey::EcoCustom, std::time::Instant::now()));
+
+    crate::log_info!("POWER_MODE", "=== Apply Eco Standby Custom EC Profile (45W CPU / 65W GPU / 15% Low-RPM Fan) ===");
+    let profile = crate::system::eco_standby::eco_profile();
+    apply_ec_custom_profile(&profile);
 }
 
 /// Set Windows Power Overlay Scheme slider (Best Efficiency / Balanced / Best Performance)

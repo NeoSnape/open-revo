@@ -122,6 +122,7 @@ const state = {
   refreshRate: MACHINE.display.current_hz as number,
   brightness: 80,
   winKeyLocked: false,
+  ecoStandby: false,
   autostart: false,
   oemRunning: false,
   dcOnline: true,
@@ -582,7 +583,12 @@ const handlers: Record<string, Handler> = {
   get_miniled_support: () => false,
   get_miniled_status: () => false,
   set_miniled_status: () => false,
-  turn_off_screen: () => null,
+  get_eco_standby: () => !!state.ecoStandby,
+  set_eco_standby: (a) => {
+    state.ecoStandby = argBool(a, !state.ecoStandby, 'enable', 'enabled');
+    dispatch('eco-standby-state-changed', state.ecoStandby);
+    return state.ecoStandby;
+  },
   set_win_key_locked: (a) => {
     state.winKeyLocked = argBool(a, !state.winKeyLocked, 'locked');
     cfg.win_key_locked = state.winKeyLocked;
@@ -604,10 +610,16 @@ const handlers: Record<string, Handler> = {
     win_key: state.winKeyLocked,
     fn_lock: !!cfg.fn_lock_enabled,
     keep_awake: !!cfg.keep_awake_enabled,
+    eco_standby: !!state.ecoStandby,
   }),
   set_device_switch: (a) => {
     const name = argStr(a, '', 'switchName', 'switch_name');
     const enable = argBool(a, false, 'enable', 'enabled');
+    if (name === 'eco_standby') {
+      state.ecoStandby = enable;
+      dispatch('eco-standby-state-changed', enable);
+      return enable;
+    }
     if (name === 'camera' || name === 'mic' || name === 'keep_awake' ||
         name === 'wifi' || name === 'bluetooth' || name === 'touchpad') {
       cfg[`${name}_enabled`] = enable;

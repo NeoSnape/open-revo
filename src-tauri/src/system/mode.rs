@@ -44,15 +44,32 @@ impl Origin {
 /// A temporary mode that is not the user's choice and is never persisted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Override {
-    ScreenBlank,
+    EcoStandby,
     Sleep,
 }
 
 impl Override {
     pub fn label(self) -> &'static str {
         match self {
-            Override::ScreenBlank => "screen_blank",
+            Override::EcoStandby => "eco_standby",
             Override::Sleep => "sleep",
+        }
+    }
+}
+
+/// Hardware target applied by an active override. Distinguishes Eco Standby's synthetic low-power
+/// Custom EC profile from the user's own Mode 4 profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverrideTarget {
+    Preset(u8),
+    EcoCustom,
+}
+
+impl OverrideTarget {
+    pub fn ec_mode_num(self) -> u8 {
+        match self {
+            OverrideTarget::Preset(m) => m,
+            OverrideTarget::EcoCustom => 4,
         }
     }
 }
@@ -61,10 +78,17 @@ struct Center {
     app: Option<AppHandle>,
     ec: Option<SharedEcBridge>,
     /// Active overrides, oldest first; the last one is in effect.
-    overrides: Vec<(Override, u8)>,
+    overrides: Vec<(Override, OverrideTarget)>,
+    /// Last applied hardware target (lets EcoCustom vs user Preset(4) always re-apply cleanly).
+    effective_target: Option<OverrideTarget>,
 }
 
-static CENTER: Mutex<Center> = Mutex::new(Center { app: None, ec: None, overrides: Vec::new() });
+static CENTER: Mutex<Center> = Mutex::new(Center {
+    app: None,
+    ec: None,
+    overrides: Vec::new(),
+    effective_target: None,
+});
 /// Serialises whole operations (decide, persist, apply) so two requests cannot interleave.
 static OPERATION: Mutex<()> = Mutex::new(());
 
@@ -109,8 +133,8 @@ pub(crate) fn app_handle() -> Option<AppHandle> {
     CENTER.lock().app.clone()
 }
 
-/// Active temporary override (if any), returning `(override_kind, override_mode)`.
-pub fn active_override() -> Option<(Override, u8)> {
+/// Active temporary override (if any), returning `(override_kind, override_target)`.
+pub fn active_override() -> Option<(Override, OverrideTarget)> {
     CENTER.lock().overrides.last().copied()
 }
 
@@ -120,6 +144,13 @@ pub fn effective() -> u8 {
         Some(ec) => ec.lock().get_power_mode(),
         None => selected(),
     }
+}
+
+fn current_target() -> OverrideTarget {
+    CENTER
+        .lock()
+        .effective_target
+        .unwrap_or_else(|| OverrideTarget::Preset(effective()))
 }
 
 /// Beast and Custom need the barrel-jack charger unless the user lifted the limit.
@@ -146,7 +177,9 @@ fn announce(app: &Option<AppHandle>, mode: u8, with_osd: bool) {
 }
 
 /// Make `mode` the selected mode: persist it, apply it to the hardware and announce it.
-/// Ends any temporary override (the user's new choice wins over a screen blank's Office mode).
+/// User-initiated choices preempt Eco Standby (restoring Windows overlay first); automatic
+/// `PowerLine` / `BatteryGuard` updates preserve an active Eco Standby override and only update
+/// the persisted selection so exiting Eco Standby later returns to the right power-source mode.
 pub fn select(mode: u8, origin: Origin) -> Result<(), String> {
     if !valid(mode) {
         return Err(format!("invalid power mode {}", mode));
@@ -163,13 +196,42 @@ pub fn select(mode: u8, origin: Origin) -> Result<(), String> {
         return Err(BATTERY_BLOCK_MESSAGE.to_string());
     }
 
-    let (app, ec) = {
-        let mut c = CENTER.lock();
-        c.overrides.clear();
-        (c.app.clone(), c.ec.clone())
-    };
     let previous = selected();
     let remember_for_source = origin.is_user();
+
+    // Automatic AC/DC or battery-guard updates while Eco Standby is active: remember the target
+    // mode in config, but leave Eco Standby in control of the hardware.
+    if matches!(origin, Origin::PowerLine | Origin::BatteryGuard) {
+        let eco_active = CENTER.lock().overrides.iter().any(|(k, _)| *k == Override::EcoStandby);
+        if eco_active {
+            crate::system::config::modify_config(|c| {
+                c.power_mode = mode;
+            });
+            crate::log_info!(
+                "MODE",
+                "Deferred {:?} selection {} ({}) <- {} while Eco Standby is active",
+                origin,
+                mode,
+                mode_label(mode),
+                previous
+            );
+            return Ok(());
+        }
+    }
+
+    let (app, ec, had_eco) = {
+        let mut c = CENTER.lock();
+        let had_eco = c.overrides.iter().any(|(k, _)| *k == Override::EcoStandby);
+        c.overrides.clear();
+        c.effective_target = Some(OverrideTarget::Preset(mode));
+        (c.app.clone(), c.ec.clone(), had_eco)
+    };
+
+    // Restore Windows overlay / tray / frontend Eco state BEFORE applying the user's newly chosen mode.
+    if had_eco {
+        crate::system::eco_standby::on_preempted();
+    }
+
     crate::system::config::modify_config(|c| {
         c.power_mode = mode;
         if remember_for_source {
@@ -188,32 +250,56 @@ pub fn select(mode: u8, origin: Origin) -> Result<(), String> {
     Ok(())
 }
 
-/// Put the hardware into `mode` now and wait until it is applied. Does not touch the config.
-fn apply_now(mode: u8) {
+/// Put the hardware into `target` now and wait until it is applied. Does not touch the config.
+fn apply_target(target: OverrideTarget) {
     if let Some(ec) = handles().1 {
-        ec.lock().set_power_mode_cache(mode);
+        ec.lock().set_power_mode_cache(target.ec_mode_num());
     }
-    crate::system::power_mode::apply_full_power_mode(mode);
+    CENTER.lock().effective_target = Some(target);
+    match target {
+        OverrideTarget::Preset(mode) => crate::system::power_mode::apply_full_power_mode(mode),
+        OverrideTarget::EcoCustom => crate::system::power_mode::apply_eco_custom_power_mode(),
+    }
 }
 
-/// Temporarily run in `mode` without changing the user's selection. Blocks until the mode is
-/// applied. The override is registered even when the hardware is already in that mode: another
-/// override may be what put it there (lid closed while the screen is blanked), and when that one
-/// ends this one must still hold the mode.
-pub fn begin_override(kind: Override, mode: u8) {
+/// Temporarily run in `target` without changing the user's selection. Blocks until applied.
+pub fn begin_override(kind: Override, target: OverrideTarget) {
     let _op = OPERATION.lock();
-    let current = effective();
+    let current = current_target();
     {
         let mut c = CENTER.lock();
         c.overrides.retain(|(k, _)| *k != kind);
-        c.overrides.push((kind, mode));
+        c.overrides.push((kind, target));
     }
-    if current == mode {
-        crate::log_info!("MODE", "Override {:?}: already in {} (selected stays {})", kind, mode, selected());
+    if current == target {
+        crate::log_info!("MODE", "Override {:?}: already at {:?} (selected stays {})", kind, target, selected());
         return;
     }
-    crate::log_info!("MODE", "Override {:?}: {} -> {} (selected stays {})", kind, current, mode, selected());
-    apply_now(mode);
+    crate::log_info!("MODE", "Override {:?}: {:?} -> {:?} (selected stays {})", kind, current, target, selected());
+    apply_target(target);
+}
+
+/// Update an already-active override's hardware target (e.g. AC <-> battery while Eco Standby stays on).
+pub fn update_override_target(kind: Override, target: OverrideTarget) {
+    let _op = OPERATION.lock();
+    let is_top = {
+        let mut c = CENTER.lock();
+        let mut found = false;
+        for (k, t) in c.overrides.iter_mut() {
+            if *k == kind {
+                *t = target;
+                found = true;
+            }
+        }
+        found && c.overrides.last().map(|(k, _)| *k) == Some(kind)
+    };
+    if is_top {
+        let current = current_target();
+        if current != target {
+            crate::log_info!("MODE", "Override {:?} target updated: {:?} -> {:?}", kind, current, target);
+            apply_target(target);
+        }
+    }
 }
 
 /// End a temporary override and go back to the selected mode (or to an older override still active).
@@ -222,24 +308,37 @@ pub fn end_override(kind: Override) {
     let _op = OPERATION.lock();
     let (ended, still_active) = {
         let mut c = CENTER.lock();
-        let ended = c.overrides.iter().find(|(k, _)| *k == kind).map(|(_, m)| *m);
+        let ended = c.overrides.iter().find(|(k, _)| *k == kind).map(|(_, t)| *t);
         c.overrides.retain(|(k, _)| *k != kind);
-        (ended, c.overrides.last().map(|(_, m)| *m))
+        (ended, c.overrides.last().map(|(_, t)| *t))
     };
-    let Some(override_mode) = ended else { return };
-    let current = effective();
-    if current != override_mode {
-        crate::log_info!("MODE", "Override {:?} ended; mode is {} now (changed meanwhile), keeping it", kind, current);
+    let Some(override_target) = ended else { return };
+    let current = current_target();
+    if current != override_target {
+        crate::log_info!("MODE", "Override {:?} ended; target is {:?} now (changed meanwhile), keeping it", kind, current);
         return;
     }
-    let target = still_active.unwrap_or_else(selected);
-    if still_active.is_none() && blocked_on_battery(target) {
-        crate::log_info!("MODE", "Override {:?} ended on battery; not returning to {}, staying in {}", kind, mode_label(target), mode_label(current));
-        return;
+    let target = still_active.unwrap_or_else(|| OverrideTarget::Preset(selected()));
+    if still_active.is_none() {
+        if let OverrideTarget::Preset(sel) = target {
+            if blocked_on_battery(sel) {
+                crate::log_info!(
+                    "MODE",
+                    "Override {:?} ended on battery; not returning to {}, falling back to Office",
+                    kind,
+                    mode_label(sel)
+                );
+                let fallback = OverrideTarget::Preset(1);
+                if current != fallback {
+                    apply_target(fallback);
+                }
+                return;
+            }
+        }
     }
     if target == current {
         return;
     }
-    crate::log_info!("MODE", "Override {:?} ended: {} -> {}", kind, current, target);
-    apply_now(target);
+    crate::log_info!("MODE", "Override {:?} ended: {:?} -> {:?}", kind, current, target);
+    apply_target(target);
 }

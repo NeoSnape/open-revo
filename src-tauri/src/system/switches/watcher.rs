@@ -71,8 +71,6 @@ pub fn start_hardware_state_watcher(
         enum ActivePowerLock {
             Normal,
             KeepAwake,
-            ScreenOffSystemOnly,
-            ScreenOffKeepDisplay,
         }
         let mut current_power_lock = ActivePowerLock::Normal;
 
@@ -132,12 +130,10 @@ pub fn start_hardware_state_watcher(
             // All SetThreadExecutionState calls are strictly bound to this dedicated watcher thread
             // to eliminate cross-thread lock leaks and ensure complete two-way state release.
             let keep_awake = super::is_keep_awake();
-            let screen_off_mode = super::screen_off_lock_mode();
-            let desired_lock = match screen_off_mode {
-                super::SCREEN_OFF_LOCK_SYSTEM_ONLY => ActivePowerLock::ScreenOffSystemOnly,
-                super::SCREEN_OFF_LOCK_KEEP_DISPLAY => ActivePowerLock::ScreenOffKeepDisplay,
-                _ if keep_awake => ActivePowerLock::KeepAwake,
-                _ => ActivePowerLock::Normal,
+            let desired_lock = if keep_awake {
+                ActivePowerLock::KeepAwake
+            } else {
+                ActivePowerLock::Normal
             };
 
             if desired_lock != current_power_lock {
@@ -151,17 +147,6 @@ pub fn start_hardware_state_watcher(
                             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
                             crate::log_info!("POWER_STATE", "Power lock acquired: Keep-awake active (display and system kept awake).");
                         }
-                        ActivePowerLock::ScreenOffSystemOnly => {
-                            // Hold ES_SYSTEM_REQUIRED only so Windows VIDEOIDLE can power off the panel
-                            // into Modern Standby ScreenOff (SleepEntered=false) without suspending apps.
-                            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-                            crate::log_info!("POWER_STATE", "Power lock acquired: True screen-off active (system kept awake, display allowed to power off).");
-                        }
-                        ActivePowerLock::ScreenOffKeepDisplay => {
-                            // Fallback overlay mode: another app blocked VIDEOIDLE, keep display awake with black overlay.
-                            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
-                            crate::log_info!("POWER_STATE", "Power lock acquired: Fallback screen blank (system + display kept on, black overlay shown).");
-                        }
                     }
                 }
                 current_power_lock = desired_lock;
@@ -174,11 +159,11 @@ pub fn start_hardware_state_watcher(
                 continue;
             }
 
-            // Peripheral states only mirror the UI toggles. Skip while screen-blanked; poll every 5 s
+            // Peripheral states only mirror the UI toggles. Skip while physical display is off; poll every 5 s
             // while the panel is visible, and throttle to every 30 s when hidden (avoids spawning
             // pnputil.exe ~17,280 times/day while idle).
             let periph_mod = if crate::system::telemetry::is_telemetry_active() { 20 } else { 120 };
-            if !crate::system::screen_blank::is_active() && tick_count.is_multiple_of(periph_mod) {
+            if !crate::system::power_listener::is_display_off() && tick_count.is_multiple_of(periph_mod) {
                 // 1-2. Watch Bluetooth & Wi-Fi in a single WinRT GetRadiosAsync() query
                 let (bt_state, wifi_state) = super::radio::get_bt_and_wifi_states();
                 if let Some(current_bt) = bt_state {
@@ -288,7 +273,12 @@ pub fn start_hardware_state_watcher(
                     }
                 }
             }
+            let power_changed = last_dc_line.is_some_and(|prev| prev != is_dc)
+                || last_ac_line.is_some_and(|prev| prev != is_ac);
             last_dc_line = Some(is_dc);
+            if power_changed {
+                crate::system::eco_standby::on_power_source_changed(is_ac, is_dc);
+            }
 
 
             if let Some(last_ac) = last_ac_line {
@@ -479,8 +469,8 @@ pub fn start_hardware_state_watcher(
                 last_was_throttled = false;
             }
 
-            // 9. Watch Windows Color Management / Active ICM Profile Changes (every ~8s, skipped while blanked)
-            if !crate::system::screen_blank::is_active() && tick_count.is_multiple_of(32) {
+            // 9. Watch Windows Color Management / Active ICM Profile Changes (every ~8s, skipped while display is off)
+            if !crate::system::power_listener::is_display_off() && tick_count.is_multiple_of(32) {
                 let device_names = crate::system::display::get_active_display_device_names();
                 let cfg = crate::system::color_calibration::load_calibration_config();
                 let mut changed = false;

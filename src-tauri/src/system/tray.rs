@@ -37,6 +37,7 @@ mod tests {
 pub struct TrayMenuControls {
     pub full_panel: CheckMenuItem<tauri::Wry>,
     pub mini_drawer: CheckMenuItem<tauri::Wry>,
+    pub eco_standby: CheckMenuItem<tauri::Wry>,
     pub office: CheckMenuItem<tauri::Wry>,
     pub balance: CheckMenuItem<tauri::Wry>,
     pub beast: CheckMenuItem<tauri::Wry>,
@@ -74,6 +75,13 @@ pub fn update_tray_fan_boost(enabled: bool) {
     }
 }
 
+/// Updates the tray eco-standby checkmark state.
+pub fn update_tray_eco_standby(enabled: bool) {
+    if let Some(ctrl) = TRAY_MENU_CONTROLS.get() {
+        let _ = ctrl.eco_standby.set_checked(enabled);
+    }
+}
+
 /// Hook for future autostart tray checkmark synchronization.
 pub fn update_tray_autostart_state(_enabled: bool) {
     // Reserved for dedicated tray autostart checkmark
@@ -102,7 +110,14 @@ pub fn build_tray_menu(
 
     let full_panel_item = CheckMenuItem::with_id(app, "mode_full_panel", "🖥️ 完整面板", true, is_expanded, None::<&str>)?;
     let mini_drawer_item = CheckMenuItem::with_id(app, "mode_mini_drawer", "🪟 迷你抽屉", true, !is_expanded, None::<&str>)?;
-    let turn_off_screen_item = MenuItem::with_id(app, "turn_off_screen", "🌙 关闭屏幕（不休眠，动键鼠恢复）", true, None::<&str>)?;
+    let eco_standby_item = CheckMenuItem::with_id(
+        app,
+        "eco_standby",
+        "🌙 节能待机",
+        true,
+        crate::system::eco_standby::is_active(),
+        None::<&str>,
+    )?;
     let sep1 = PredefinedMenuItem::separator(app)?;
 
     let initial_mode = ec.lock().get_power_mode();
@@ -126,6 +141,7 @@ pub fn build_tray_menu(
     let _ = TRAY_MENU_CONTROLS.set(TrayMenuControls {
         full_panel: full_panel_item.clone(),
         mini_drawer: mini_drawer_item.clone(),
+        eco_standby: eco_standby_item.clone(),
         office: office_item.clone(),
         balance: balance_item.clone(),
         beast: beast_item.clone(),
@@ -138,7 +154,7 @@ pub fn build_tray_menu(
         &[
             &full_panel_item,
             &mini_drawer_item,
-            &turn_off_screen_item,
+            &eco_standby_item,
             &sep1,
             &office_item,
             &balance_item,
@@ -169,9 +185,9 @@ pub fn handle_tray_menu_event(
             crate::log_info!("TRAY", "Menu 'mode_mini_drawer' (迷你抽屉) clicked");
             crate::system::window::switch_to_mini_drawer(app_handle);
         }
-        "turn_off_screen" => {
-            crate::log_info!("TRAY", "Menu 'turn_off_screen' (关闭屏幕) clicked");
-            let _ = crate::system::switches::turn_off_screen();
+        "eco_standby" => {
+            crate::log_info!("TRAY", "Menu 'eco_standby' (节能待机) clicked");
+            let _ = crate::system::eco_standby::toggle();
         }
         "mode_office" => {
             let _ = crate::system::mode::select(1, crate::system::mode::Origin::Tray);

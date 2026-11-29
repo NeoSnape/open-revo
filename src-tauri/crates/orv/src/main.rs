@@ -17,7 +17,7 @@ const HELP: &str = "orv - OpenRevo 命令行
   orv gpu [hybrid|dgpu|igpu --yes [--reboot]]   显卡模式（需重启）
   orv hz <刷新率>                   如 orv hz 60 / orv hz 300
   orv awake on|off                  防休眠
-  orv screen off|on                 真关屏不休眠（约 5 秒断背光，后台满血运行；动键鼠恢复）
+  orv standby [on|off]              节能待机（Windows 最佳能效 + CPU 45W 办公功耗 + 15% 低速静音风扇）
   orv osd on|off                    游戏内 RTSS OSD
   orv light on|off|<亮度>           键盘灯
   orv lock win|fn on|off            Win 键锁 / Fn 锁
@@ -105,7 +105,7 @@ fn fan_state_cn(s: &str) -> &'static str {
 
 fn override_cn(ov: &str) -> &str {
     match ov {
-        "screen_blank" => "黑屏",
+        "eco_standby" => "节能待机",
         "sleep" => "休眠",
         other => other,
     }
@@ -114,18 +114,24 @@ fn override_cn(ov: &str) -> &str {
 fn print_status(s: &Value) {
     let eff = s["mode"].as_str().unwrap_or("");
     let profile = s["custom_profile"].as_str().unwrap_or("");
-    let mut mode = format!("{} ({})", mode_cn(eff), eff);
-    if eff == "custom" && !profile.is_empty() {
-        mode.push_str(&format!(" · {}", profile));
-    }
-    if let Some(ov) = s["mode_override"].as_str().filter(|v| !v.is_empty()) {
+    let mode = if let Some(ov) = s["mode_override"].as_str().filter(|v| !v.is_empty()) {
         let sel = s["selected_mode"].as_str().unwrap_or("");
         let mut sel_desc = mode_cn(sel).to_string();
         if sel == "custom" && !profile.is_empty() {
             sel_desc.push_str(&format!(" · {}", profile));
         }
-        mode.push_str(&format!(" [{}临时覆盖，已选: {}]", override_cn(ov), sel_desc));
-    }
+        if ov == "eco_standby" {
+            format!("节能待机 ({}) [已选: {}]", ov, sel_desc)
+        } else {
+            format!("{} ({}) [{}临时覆盖，已选: {}]", mode_cn(eff), eff, override_cn(ov), sel_desc)
+        }
+    } else {
+        let mut m = format!("{} ({})", mode_cn(eff), eff);
+        if eff == "custom" && !profile.is_empty() {
+            m.push_str(&format!(" · {}", profile));
+        }
+        m
+    };
     println!(
         "模式   {}   强冷 {}   风扇表 {} · {}",
         mode,
@@ -164,12 +170,13 @@ fn print_status(s: &Value) {
     };
     println!("电池   {}%  {}", b["percent"], power);
     println!(
-        "其他   {} Hz   防休眠 {}   OSD {}   Win 锁 {}{}",
+        "其他   {} Hz   防休眠 {}   节能待机 {}   OSD {}   Win 锁 {}{}",
         s["refresh_hz"],
         yn(&s["keep_awake"]),
+        yn(&s["eco_standby"]),
         yn(&s["rtss_osd"]),
         yn(&s["win_key_locked"]),
-        if s["screen_off"].as_bool().unwrap_or(false) { "   屏幕已关闭" } else { "" }
+        if s["display_off"].as_bool().unwrap_or(false) { "   屏幕已灭" } else { "" }
     );
 }
 
@@ -403,17 +410,37 @@ fn main() {
             call("switch", json!({ "name": "keep_awake", "on": on }));
             println!("防休眠 {}", if on { "开" } else { "关" });
         }
+        Some("standby" | "eco") => {
+            if p(1).is_none() {
+                let r = call("eco_standby", json!({}));
+                if json_out {
+                    print(&r);
+                } else {
+                    println!("节能待机 {}", yn(&r["eco_standby"]));
+                }
+            } else {
+                let on = on_off(p(1));
+                call("eco_standby", json!({ "on": on }));
+                if on {
+                    println!("节能待机已开启（Windows 最佳能效 + CPU 45W + 15% 低速静音风扇）");
+                } else {
+                    println!("节能待机已关闭，已恢复原电源与性能模式");
+                }
+            }
+        }
         Some("screen") => {
             match p(1).map(|s| s.as_str()) {
                 Some("off") => {
+                    eprintln!("提示：`orv screen off|on` 已重构为 `orv standby on|off`");
                     call("screen_off", json!({}));
-                    println!("已触发关闭屏幕（约 5 秒无操作后物理断背光，后台满血不休眠；动键鼠恢复）");
+                    println!("节能待机已开启（Windows 最佳能效 + CPU 45W + 15% 低速静音风扇）");
                 }
                 Some("on") => {
+                    eprintln!("提示：`orv screen off|on` 已重构为 `orv standby on|off`");
                     call("screen_on", json!({}));
-                    println!("屏幕已恢复");
+                    println!("节能待机已关闭，已恢复原电源与性能模式");
                 }
-                _ => die("用法: orv screen off|on", 2),
+                _ => die("用法: orv standby on|off", 2),
             }
         }
         Some("osd") => {
@@ -450,7 +477,7 @@ fn main() {
             if json_out {
                 print(&s);
             } else {
-                for (k, label) in [("wifi", "Wi-Fi"), ("bluetooth", "蓝牙"), ("touchpad", "触控板"), ("camera", "摄像头"), ("mic", "麦克风"), ("win_key", "Win 键锁"), ("fn_lock", "Fn 锁"), ("keep_awake", "防休眠")] {
+                for (k, label) in [("wifi", "Wi-Fi"), ("bluetooth", "蓝牙"), ("touchpad", "触控板"), ("camera", "摄像头"), ("mic", "麦克风"), ("win_key", "Win 键锁"), ("fn_lock", "Fn 锁"), ("keep_awake", "防休眠"), ("eco_standby", "节能待机")] {
                     println!("{} {}", pad(label, 10), yn(&s[k]));
                 }
             }

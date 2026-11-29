@@ -152,14 +152,13 @@ pub fn reset_display_tuning() -> Result<DisplayTuningState, String> {
 }
 
 #[tauri::command]
-pub fn turn_off_screen() -> Result<(), String> {
-    crate::system::switches::turn_off_screen()
+pub fn set_eco_standby(enable: bool) -> Result<bool, String> {
+    crate::system::eco_standby::set_enabled(enable)
 }
 
-/// Undo turn_off_screen without a key press (e.g. from `orv screen on`).
 #[tauri::command]
-pub fn turn_on_screen() {
-    crate::system::switches::turn_on_screen()
+pub fn get_eco_standby() -> bool {
+    crate::system::eco_standby::is_active()
 }
 
 // -------------------------------------------------------------

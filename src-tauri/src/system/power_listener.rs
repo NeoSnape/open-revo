@@ -26,10 +26,19 @@ const DEVICE_NOTIFY_WINDOW_HANDLE: windows::Win32::UI::WindowsAndMessaging::REGI
 // GUID for Lid switch state: {BA3E0F4D-B817-4094-A2D1-D56379E6A0F3}
 const GUID_LIDSWITCH_STATE_CHANGE: windows::core::GUID =
     windows::core::GUID::from_u128(0xba3e0f4d_b817_4094_a2d1_d56379e6a0f3);
+// GUID for Console display state: {6FE69556-704A-47A0-8F24-C28D936FDA47} (0=Off, 1=On, 2=Dimmed)
+const GUID_CONSOLE_DISPLAY_STATE: windows::core::GUID =
+    windows::core::GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
 
 static IS_LISTENING: AtomicBool = AtomicBool::new(false);
+static DISPLAY_OFF: AtomicBool = AtomicBool::new(false);
 static POWER_WATCHER_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static GLOBAL_EC: parking_lot::RwLock<Option<crate::driver::ec_bridge::SharedEcBridge>> = parking_lot::RwLock::new(None);
+
+/// True while Windows reports the console display is physically powered off (GUID_CONSOLE_DISPLAY_STATE=0).
+pub fn is_display_off() -> bool {
+    DISPLAY_OFF.load(Ordering::Relaxed)
+}
 
 /// The EC bridge handed to the power watcher at boot (None before that).
 pub fn global_ec() -> Option<crate::driver::ec_bridge::SharedEcBridge> {
@@ -75,7 +84,10 @@ pub fn run_session_end_shutdown() {
 
 fn handle_sleep_auto_office() {
     if crate::system::config::load_config().sleep_auto_office {
-        crate::system::mode::begin_override(crate::system::mode::Override::Sleep, 1);
+        crate::system::mode::begin_override(
+            crate::system::mode::Override::Sleep,
+            crate::system::mode::OverrideTarget::Preset(1),
+        );
     }
 }
 
@@ -167,25 +179,13 @@ unsafe extern "system" fn power_wnd_proc(
         WM_POWERBROADCAST => {
             let pbt = wparam.0 as u32;
             if pbt == PBT_APMSUSPEND {
-                // Only Keep-Awake preserves active high-power mode during standby requests; a screen
-                // blank must NOT skip sleep_auto_office or lighting suspend (otherwise unblank("standby")
-                // ends ScreenBlank without a Sleep override and restores Beast/Custom right before sleep).
                 let is_running_tasks = crate::system::switches::is_keep_awake();
-                let was_blanked = crate::system::screen_blank::is_active();
                 if is_running_tasks {
-                    if was_blanked {
-                        std::thread::spawn(|| crate::system::screen_blank::unblank("standby"));
-                    }
                     crate::log_info!("POWER_EVENT", "Standby event received while Keep-Awake is ACTIVE. Preserving active power mode for background tasks.");
                 } else {
                     crate::log_info!("POWER_EVENT", "System is entering Sleep / Hibernate / Standby! Suspending lighting...");
                     crate::system::telemetry::set_screen_suspended(true);
-                    // Register Sleep override synchronously BEFORE unblank("standby") runs so ending
-                    // ScreenBlank sees the Sleep override and stays in Office mode.
                     handle_sleep_auto_office();
-                    if was_blanked {
-                        std::thread::spawn(|| crate::system::screen_blank::unblank("standby"));
-                    }
                     let streamer = crate::driver::ite_streamer::get_global_streamer();
                     streamer.suspend_for_sleep();
                     let lighting = crate::driver::ite_lighting::get_global_lighting();
@@ -197,7 +197,24 @@ unsafe extern "system" fn power_wnd_proc(
                 let setting_ptr = lparam.0 as *const POWERBROADCAST_SETTING;
                 if !setting_ptr.is_null() {
                     let setting = &*setting_ptr;
-                    if setting.PowerSetting == GUID_LIDSWITCH_STATE_CHANGE && setting.DataLength >= 4 {
+                    if setting.PowerSetting == GUID_CONSOLE_DISPLAY_STATE && setting.DataLength >= 4 {
+                        static LAST_DISP_STATE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
+                        let disp_state = *(setting.Data.as_ptr() as *const u32);
+                        let prev = LAST_DISP_STATE.swap(disp_state as i8, Ordering::SeqCst);
+                        let off = disp_state == 0;
+                        DISPLAY_OFF.store(off, Ordering::SeqCst);
+                        if prev == -1 {
+                            crate::log_info!("POWER_EVENT", "Initial display state registered: {} (0=Off, 1=On, 2=Dim)", disp_state);
+                        } else if prev != disp_state as i8 {
+                            if off {
+                                crate::log_info!("POWER_EVENT", "Physical display powered OFF (telemetry & peripheral polling throttled)");
+                            } else if prev == 0 {
+                                crate::log_info!("POWER_EVENT", "Physical display powered ON (state={})", disp_state);
+                                crate::system::telemetry::wake_telemetry_loop();
+                                crate::system::cpu_monitor::wake_cpu_monitor();
+                            }
+                        }
+                    } else if setting.PowerSetting == GUID_LIDSWITCH_STATE_CHANGE && setting.DataLength >= 4 {
                         static LAST_LID_STATE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
                         let lid_state = *(setting.Data.as_ptr() as *const u32);
                         let prev = LAST_LID_STATE.swap(lid_state as i8, Ordering::SeqCst);
@@ -301,10 +318,15 @@ pub fn start_power_event_watcher() {
         let hwnd = hwnd.unwrap();
         POWER_WATCHER_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
 
-        // Register explicitly for Lid Switch state change notifications
+        // Register explicitly for Lid Switch and Console Display state notifications
         let _ = RegisterPowerSettingNotification(
             HANDLE(hwnd.0 as _),
             &GUID_LIDSWITCH_STATE_CHANGE,
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        );
+        let _ = RegisterPowerSettingNotification(
+            HANDLE(hwnd.0 as _),
+            &GUID_CONSOLE_DISPLAY_STATE,
             DEVICE_NOTIFY_WINDOW_HANDLE,
         );
 

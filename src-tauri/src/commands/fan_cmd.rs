@@ -109,18 +109,27 @@ pub fn get_fan_apply_status() -> FanApplyStatus {
     }
 
     let policy_name = if cfg.preset_fan_policy == crate::machine::FAN_POLICY_OFFICIAL { "官方原厂" } else { "分模式调校" };
-    let (expected, source) = match cfg.power_mode {
-        1 => (get_mode_fan_table(1), format!("办公 · {}", policy_name)),
-        3 => (get_mode_fan_table(3), format!("狂暴 · {}", policy_name)),
-        4 => {
-            let p = &cfg.custom_profile;
-            if p.fan_curve_enabled || p.fan_isolated_output {
-                (build_custom_fan_table(&p.cpu_fan_curve, &p.gpu_fan_curve), "自定义曲线".to_string())
-            } else {
-                (get_mode_fan_table(3), format!("自定义 · 狂暴{}表", policy_name))
-            }
+    let (expected, source) = match crate::system::mode::active_override() {
+        Some((_, crate::system::mode::OverrideTarget::EcoCustom)) => {
+            let p = crate::system::eco_standby::eco_profile();
+            (build_custom_fan_table(&p.cpu_fan_curve, &p.gpu_fan_curve), "节能待机 · 低速曲线".to_string())
         }
-        _ => (get_mode_fan_table(2), format!("均衡 · {}", policy_name)),
+        Some((_, crate::system::mode::OverrideTarget::Preset(1))) => {
+            (get_mode_fan_table(1), format!("办公 · {}", policy_name))
+        }
+        _ => match cfg.power_mode {
+            1 => (get_mode_fan_table(1), format!("办公 · {}", policy_name)),
+            3 => (get_mode_fan_table(3), format!("狂暴 · {}", policy_name)),
+            4 => {
+                let p = &cfg.custom_profile;
+                if p.fan_curve_enabled || p.fan_isolated_output {
+                    (build_custom_fan_table(&p.cpu_fan_curve, &p.gpu_fan_curve), "自定义曲线".to_string())
+                } else {
+                    (get_mode_fan_table(3), format!("自定义 · 狂暴{}表", policy_name))
+                }
+            }
+            _ => (get_mode_fan_table(2), format!("均衡 · {}", policy_name)),
+        },
     };
 
     let Some(snap) = ec else {

@@ -409,19 +409,6 @@ pub fn get_refresh_rate() -> u32 {
     }
 }
 
-/// Refresh rate stored in the display registry for the primary display (the user's setting),
-/// unaffected by a temporary session-only change or by mode-switch lag.
-pub fn get_registry_refresh_rate() -> u32 {
-    unsafe {
-        let mut dm: DEVMODEA = std::mem::zeroed();
-        dm.dmSize = std::mem::size_of::<DEVMODEA>() as u16;
-        if EnumDisplaySettingsA(None, ENUM_REGISTRY_SETTINGS, &mut dm).as_bool() {
-            return dm.dmDisplayFrequency;
-        }
-        get_refresh_rate()
-    }
-}
-
 /// Set primary display refresh rate (Hz)
 pub fn set_refresh_rate(hz: u32) -> Result<(), String> {
     unsafe {
@@ -440,37 +427,6 @@ pub fn set_refresh_rate(hz: u32) -> Result<(), String> {
             return Err(format!("ChangeDisplaySettings failed with code: {}", res.0));
         }
         Err("EnumDisplaySettings failed to get current settings".into())
-    }
-}
-
-/// Change the primary display refresh rate for this session only (not written to the registry),
-/// so a crash or reboot comes back at the user's own rate. Undo with `reset_display_mode_to_registry`.
-pub fn set_refresh_rate_temporary(hz: u32) -> Result<(), String> {
-    unsafe {
-        let mut dm: DEVMODEA = std::mem::zeroed();
-        dm.dmSize = std::mem::size_of::<DEVMODEA>() as u16;
-        if EnumDisplaySettingsA(None, ENUM_CURRENT_SETTINGS, &mut dm).as_bool() {
-            dm.dmDisplayFrequency = hz;
-            dm.dmFields |= DM_DISPLAYFREQUENCY;
-            let res = ChangeDisplaySettingsA(Some(&dm), windows::Win32::Graphics::Gdi::CDS_TYPE(0));
-            if res.0 == 0 {
-                invalidate_display_cache();
-                return Ok(());
-            }
-            return Err(format!("ChangeDisplaySettings failed with code: {}", res.0));
-        }
-        Err("EnumDisplaySettings failed to get current settings".into())
-    }
-}
-
-/// Return the primary display to the mode stored in the registry (undoes a temporary change).
-pub fn reset_display_mode_to_registry() -> Result<(), String> {
-    let res = unsafe { ChangeDisplaySettingsA(None, windows::Win32::Graphics::Gdi::CDS_TYPE(0)) };
-    if res.0 == 0 {
-        invalidate_display_cache();
-        Ok(())
-    } else {
-        Err(format!("ChangeDisplaySettings(reset) failed with code: {}", res.0))
     }
 }
 
@@ -612,65 +568,6 @@ pub fn get_brightness() -> Result<u8, String> {
             Ok(val)
         } else {
             Err("IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS failed".into())
-        }
-    }
-}
-
-/// Separate AC and DC brightness levels (0..100) as stored by the display driver.
-pub fn get_brightness_levels() -> Result<(u8, u8), String> {
-    unsafe {
-        let name = b"\\\\.\\LCD\0";
-        let h = CreateFileA(name.as_ptr(), GENERIC_READ_WRITE, FILE_SHARE_READ_WRITE, std::ptr::null_mut(), OPEN_EXISTING, 0, std::ptr::null_mut());
-        if h == -1 || h == 0 {
-            return Err("Failed to open \\\\.\\LCD device handle".into());
-        }
-        let mut data = DisplayBrightness::default();
-        let mut bytes_returned = 0u32;
-        let ok = DeviceIoControl(
-            h,
-            IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS,
-            std::ptr::null(),
-            0,
-            &mut data as *mut _ as *mut std::ffi::c_void,
-            std::mem::size_of::<DisplayBrightness>() as u32,
-            &mut bytes_returned,
-            std::ptr::null_mut(),
-        );
-        CloseHandle(h as *mut std::ffi::c_void);
-        if ok != 0 {
-            Ok((data.uc_ac_brightness.min(100), data.uc_dc_brightness.min(100)))
-        } else {
-            Err("IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS failed".into())
-        }
-    }
-}
-
-/// Set the AC and DC brightness levels independently (DISPLAYPOLICY_BOTH).
-pub fn set_brightness_levels(ac: u8, dc: u8) -> Result<(), String> {
-    const DISPLAYPOLICY_BOTH: u8 = 0x3;
-    unsafe {
-        let name = b"\\\\.\\LCD\0";
-        let h = CreateFileA(name.as_ptr(), GENERIC_READ_WRITE, FILE_SHARE_READ_WRITE, std::ptr::null_mut(), OPEN_EXISTING, 0, std::ptr::null_mut());
-        if h == -1 || h == 0 {
-            return Err("Failed to open \\\\.\\LCD device handle".into());
-        }
-        let mut in_data = DisplayBrightness { uc_display_policy: DISPLAYPOLICY_BOTH, uc_ac_brightness: ac.min(100), uc_dc_brightness: dc.min(100) };
-        let mut bytes_returned = 0u32;
-        let ok = DeviceIoControl(
-            h,
-            IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS,
-            &mut in_data as *mut _ as *mut std::ffi::c_void,
-            std::mem::size_of::<DisplayBrightness>() as u32,
-            std::ptr::null_mut(),
-            0,
-            &mut bytes_returned,
-            std::ptr::null_mut(),
-        );
-        CloseHandle(h as *mut std::ffi::c_void);
-        if ok != 0 {
-            Ok(())
-        } else {
-            Err("IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS failed".into())
         }
     }
 }
