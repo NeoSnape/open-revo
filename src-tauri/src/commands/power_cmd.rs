@@ -654,17 +654,18 @@ pub fn set_power_option(
         }
         "high_perf" => {
             cfg.high_perf_scheme = enable;
-            if enable {
-                crate::system::power_mode::apply_windows_power_overlay(cfg.power_mode);
-            }
         }
         _ => return Err("Invalid power option".into()),
     }
-    crate::system::config::modify_config(|c| {
-        c.usb_charge_enabled = cfg.usb_charge_enabled.clone();
-        c.ac_recovery_enabled = cfg.ac_recovery_enabled.clone();
-        c.high_perf_scheme = cfg.high_perf_scheme.clone();
+    crate::system::config::modify_config(|c| match option.as_str() {
+        "usb_charge" => c.usb_charge_enabled = cfg.usb_charge_enabled,
+        "ac_recovery" => c.ac_recovery_enabled = cfg.ac_recovery_enabled,
+        "high_perf" => c.high_perf_scheme = cfg.high_perf_scheme,
+        _ => {}
     });
+    if option == "high_perf" && enable && !crate::system::eco_standby::is_active() {
+        crate::system::power_mode::apply_windows_power_overlay(crate::system::mode::selected());
+    }
     Ok(get_power_settings(ec_state))
 }
 

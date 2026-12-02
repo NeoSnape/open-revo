@@ -103,7 +103,7 @@ pub fn dispatch_action(app: AppHandle, binding: ShortcutBinding) {
             ShortcutAction::ToggleFnLock => {
                 let current = crate::system::config::load_config().fn_lock_enabled;
                 let next = !current;
-                let _ = crate::system::device_switches::set_switch("fnlock", next);
+                let _ = crate::system::device_switches::set_switch("fn_lock", next);
                 if osd {
                     crate::system::osd_window::wake_osd_if_enabled(&app);
                 }

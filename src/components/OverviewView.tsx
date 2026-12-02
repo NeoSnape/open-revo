@@ -84,7 +84,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       let tgp = currentModeInfo.tgp;
       if (activeCustomProfile) {
         if (activeCustomProfile.gpu_ctgp_enabled && activeCustomProfile.gpu_ctgp_watts > 0) {
-          tgp = activeCustomProfile.gpu_ctgp_watts;
+          tgp = activeCustomProfile.gpu_ctgp_watts + (activeCustomProfile.gpu_db_enabled ? (activeCustomProfile.gpu_db_watts || 0) : 0);
         } else {
           const base = presets?.base_tgp && presets.base_tgp > 0 ? presets.base_tgp : currentModeInfo.tgp;
           tgp = base + (activeCustomProfile.gpu_db_enabled ? (activeCustomProfile.gpu_db_watts || 0) : 0);

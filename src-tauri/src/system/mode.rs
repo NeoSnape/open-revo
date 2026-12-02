@@ -146,7 +146,7 @@ pub fn effective() -> u8 {
     }
 }
 
-fn current_target() -> OverrideTarget {
+pub fn current_target() -> OverrideTarget {
     CENTER
         .lock()
         .effective_target

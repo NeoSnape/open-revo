@@ -232,15 +232,20 @@ impl EcBridge {
             c.power_mode_cooldown_until = Instant::now() + Duration::from_secs(5);
         }
 
-        // Apply whatever is the newest request when the worker gets to run: two quick requests
-        // start two workers in no guaranteed order, and the older one must not win.
-        let cache = Arc::clone(&self.cache);
+        // Apply whatever is the newest target when the worker gets to run: two quick requests
+        // start two workers in no guaranteed order, and an older Preset(4) must never overwrite
+        // an EcoCustom override that landed in the meantime (both share ec_mode_num() == 4).
         thread::spawn(move || loop {
-            let newest = cache.lock().power_mode;
-            crate::system::power_mode::apply_full_power_mode(newest);
-            // Workers are not ordered: if a newer request was applied before this one, the
-            // hardware now holds the older mode. Whoever finishes last checks and corrects it.
-            if cache.lock().power_mode == newest {
+            let newest = crate::system::mode::current_target();
+            match newest {
+                crate::system::mode::OverrideTarget::Preset(mode) => {
+                    crate::system::power_mode::apply_full_power_mode(mode);
+                }
+                crate::system::mode::OverrideTarget::EcoCustom => {
+                    crate::system::power_mode::apply_eco_custom_power_mode();
+                }
+            }
+            if crate::system::mode::current_target() == newest {
                 break;
             }
         });

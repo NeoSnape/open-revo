@@ -286,13 +286,13 @@ pub fn start_status_logger(
             let resume = crate::driver::wmi_ec::wmi_read_ec(crate::driver::wmi_ec::ADDR_BATTERY_LIMIT_DOWN).unwrap_or(0);
             crate::log_info!(
                 "STATUS",
-                "mode={} boost={} fanpol={} | CPU {}C {:.1}W {}MHz {}% | GPU {}C {:.1}W {}MHz {}% | fan {}/{} rpm | bat {}% ac={} chg={} window={}/{} | self {:.1}ms/s panel={} osd={} gpulim={}",
+                "mode={} boost={} fanpol={} | CPU {}C {:.1}W {}MHz {}% | GPU {}C {:.1}W {}MHz {}% | fan {}/{} rpm | bat {}% ac={} chg={} window={}/{} | self {:.1}ms/s panel={} osd={} gpulim={} eco={}",
                 s.power_mode, s.fan_boost as u8, preset_fan_policy,
                 s.cpu_temp, s.cpu_power_w, s.cpu_freq, s.cpu_usage,
                 s.gpu_temp, s.gpu_power_w, s.gpu_core_freq, s.gpu_usage,
                 s.cpu_fan_rpm, s.gpu_fan_rpm,
                 bat, s.is_dc_online as u8, charging as u8, stop, resume,
-                self_ms_per_s, MAIN_WINDOW_VISIBLE.load(Ordering::Relaxed) as u8, crate::system::rtss_osd::is_feeding() as u8, gpu_limit
+                self_ms_per_s, MAIN_WINDOW_VISIBLE.load(Ordering::Relaxed) as u8, crate::system::rtss_osd::is_feeding() as u8, gpu_limit, s.eco_standby as u8
             );
             }
         })

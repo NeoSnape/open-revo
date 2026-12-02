@@ -175,11 +175,15 @@ unsafe fn write_cstr(p: *mut u8, max: usize, s: &str) {
 }
 
 fn mode_label(mode: u8, boost: bool) -> String {
-    let m = match mode {
-        1 => "OFFICE",
-        3 => "TURBO",
-        4 => "CUSTOM",
-        _ => "BALANCE",
+    let m = if crate::system::eco_standby::is_active() {
+        "ECO"
+    } else {
+        match mode {
+            1 => "OFFICE",
+            3 => "TURBO",
+            4 => "CUSTOM",
+            _ => "BALANCE",
+        }
     };
     if boost { format!("{} +BOOST", m) } else { m.to_string() }
 }
