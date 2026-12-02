@@ -244,17 +244,18 @@ export const FanScheduleView: React.FC<FanScheduleViewProps> = ({ status }) => {
             <tbody>
               {(
                 [
-                  ['CPU 温度', ecTable.cpu_upt],
-                  ['CPU 转速 %', ecTable.cpu_duty_pct],
-                  ['GPU 温度', ecTable.gpu_upt],
-                  ['GPU 转速 %', ecTable.gpu_duty_pct],
-                ] as [string, number[]][]
-              ).map(([label, row]) => (
+                  ['CPU 温度', ecTable.cpu_upt, 16],
+                  ['CPU 转速 %', ecTable.cpu_duty_pct, 16],
+                  ['GPU 温度', ecTable.gpu_upt, 13],
+                  ['GPU 转速 %', ecTable.gpu_duty_pct, 13],
+                ] as [string, number[], number][]
+              ).map(([label, row, limit]) => (
                 <tr key={label}>
                   <th>{label}</th>
-                  {row.slice(0, 13).map((v, i) => (
-                    <td key={i}>{v === 255 ? '—' : v}</td>
-                  ))}
+                  {Array.from({ length: 16 }, (_, i) => {
+                    const v = i < limit ? row[i] : 255;
+                    return <td key={i}>{v === undefined || v === 255 ? '—' : v}</td>;
+                  })}
                 </tr>
               ))}
             </tbody>

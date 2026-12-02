@@ -39,6 +39,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 }) => {
   const [activeCustomProfile, setActiveCustomProfile] = useState<{
     cpu_pl1_watts: number;
+    gpu_super_perf?: boolean;
     gpu_ctgp_enabled: boolean;
     gpu_ctgp_watts: number;
     gpu_db_enabled: boolean;
@@ -83,10 +84,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       const pl1 = activeCustomProfile?.cpu_pl1_watts ?? (presets?.balance_pl1 ? presets.balance_pl1 : currentModeInfo.pl1);
       let tgp = currentModeInfo.tgp;
       if (activeCustomProfile) {
-        if (activeCustomProfile.gpu_ctgp_enabled && activeCustomProfile.gpu_ctgp_watts > 0) {
+        const base = presets?.base_tgp && presets.base_tgp > 0 ? presets.base_tgp : currentModeInfo.tgp;
+        if (activeCustomProfile.gpu_super_perf) {
+          tgp = base + (presets?.max_db || 25);
+        } else if (activeCustomProfile.gpu_ctgp_enabled && activeCustomProfile.gpu_ctgp_watts > 0) {
           tgp = activeCustomProfile.gpu_ctgp_watts + (activeCustomProfile.gpu_db_enabled ? (activeCustomProfile.gpu_db_watts || 0) : 0);
         } else {
-          const base = presets?.base_tgp && presets.base_tgp > 0 ? presets.base_tgp : currentModeInfo.tgp;
           tgp = base + (activeCustomProfile.gpu_db_enabled ? (activeCustomProfile.gpu_db_watts || 0) : 0);
         }
       } else if (presets?.base_tgp && presets.base_tgp > 0) {
@@ -130,15 +133,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
     if (presets && presets.hardware_read) {
       switch (effectivePresetMode) {
-        case 1: // Office
+        case 1: // Office: 65W floor, no cTGP/DB (matches machine::preset_gpu_state)
           pl1 = presets.office_pl1 > 0 ? presets.office_pl1 : effectiveModeInfo.pl1;
+          tgp = effectiveModeInfo.tgp;
+          break;
+        case 2: // Balance: 115W base, no DB (matches machine::preset_gpu_state)
+          pl1 = presets.balance_pl1 > 0 ? presets.balance_pl1 : effectiveModeInfo.pl1;
           tgp = presets.base_tgp > 0 ? presets.base_tgp : effectiveModeInfo.tgp;
           break;
-        case 2: // Balance
-          pl1 = presets.balance_pl1 > 0 ? presets.balance_pl1 : effectiveModeInfo.pl1;
-          tgp = presets.base_tgp > 0 ? presets.base_tgp + (presets.max_db || 0) : effectiveModeInfo.tgp;
-          break;
-        case 3: // Beast
+        case 3: // Beast: 115W base + 25W DB = 140W
           pl1 = presets.turbo_pl1 > 0 ? presets.turbo_pl1 : effectiveModeInfo.pl1;
           tgp = presets.base_tgp > 0 ? presets.base_tgp + (presets.max_db || 0) : effectiveModeInfo.tgp;
           break;
@@ -176,7 +179,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </h3>
             <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
               {isEcoStandby
-                ? `当前配置：节能待机 (ECO STANDBY) - Windows 最佳能效 · 15% 低速静音风扇（原选：${selectedModeInfo.name}）`
+                ? `当前配置：节能待机 (ECO STANDBY) - Windows 最佳能效 · ${status.eco_target ? '15% 低速静音风扇' : '办公静音曲线'}（原选：${selectedModeInfo.name}）`
                 : `当前配置：${currentModeInfo.name} (${currentModeInfo.nameEn}) - ${currentModeInfo.desc}`}
             </p>
           </div>

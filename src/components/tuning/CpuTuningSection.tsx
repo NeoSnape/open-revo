@@ -160,7 +160,7 @@ export const CpuTuningSection: React.FC<CpuTuningSectionProps> = ({
                         : undefined
                     }
                   >
-                    {tempTargetEnabled ? `${effectiveTempTarget}°C` : `${tempTargetMax}°C (不限)`}
+                    {tempTargetEnabled ? `${effectiveTempTarget}°C` : `关闭 (TjMax ${maxTempWall}°C)`}
                     {tempTargetEnabled && effectiveTempTarget >= 100 && ' ⚠️'}
                   </span>
                   <button

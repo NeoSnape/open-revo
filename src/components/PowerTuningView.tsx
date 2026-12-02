@@ -637,7 +637,7 @@ export const PowerTuningView: React.FC = () => {
                   <span className="battery-mode-window">70% ~ 80%</span>
                 </div>
                 <div style={{ fontSize: '9.5px', color: 'var(--text-dim)', lineHeight: '1.35', marginTop: '1px' }}>
-                  偶而会携带电脑工作，且不需要多余靠电池供电。
+                  官方定义为保持 70%~80%。本机 EC 不支持（支持位 MyBat 未开启），选择后不会生效。
                 </div>
               </div>
             </div>
